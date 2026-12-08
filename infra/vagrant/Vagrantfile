@@ -1,17 +1,29 @@
 # -*- mode: ruby -*-
 # vi: set ft=ruby :
 
-# Optional multi-VM VirtualBox topology matching Linux infrastructure remediation targets.
-# Not required for standard Docker Compose demonstration (`infra/docker-compose.yml`).
+# Optional 3-VM VirtualBox topology matching Linux infrastructure remediation targets:
+#   - control (192.168.56.10): Prometheus, Alertmanager, Blackbox Exporter, Incident Platform (systemd) + Ansible
+#   - web     (192.168.56.11): Nginx + Node Exporter + scoped remediator SSH user
+#   - data    (192.168.56.12): Node Exporter + scoped remediator SSH user
+
+require "fileutils"
+
+SSH_DIR = File.expand_path(".vagrant/remediator_ssh", __dir__)
+PRIV_KEY = File.join(SSH_DIR, "remediator_id_ed25519")
+PUB_KEY = "#{PRIV_KEY}.pub"
+
+if ARGV.any? { |arg| %w[up provision reload].include?(arg) }
+  FileUtils.mkdir_p(SSH_DIR)
+  unless File.exist?(PRIV_KEY) && File.exist?(PUB_KEY)
+    system("ssh-keygen", "-t", "ed25519", "-N", "", "-C", "remediator@control", "-f", PRIV_KEY)
+  end
+end
 
 Vagrant.configure("2") do |config|
   config.vm.box = "ubuntu/jammy64"
 
-  # Dedicated unprivileged remediation keypair shared safely from control -> managed targets
-  config.vm.provision "shell", inline: <<-SHELL
-    set -euo pipefail
-    id -u remediator >/dev/null 2>&1 || useradd -m -s /bin/bash remediator
-  SHELL
+  # Disable shared repo mount on managed targets by default for least-privilege isolation
+  config.vm.synced_folder ".", "/vagrant", disabled: true
 
   config.vm.define "web" do |web|
     web.vm.hostname = "web"
@@ -20,6 +32,20 @@ Vagrant.configure("2") do |config|
       vb.memory = "512"
       vb.cpus = 1
     end
+    web.vm.provision "file", source: PUB_KEY, destination: "/tmp/remediator_id_ed25519.pub" if File.exist?(PUB_KEY)
+    web.vm.provision "shell", inline: <<-SHELL
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq python3 >/dev/null
+      id -u remediator >/dev/null 2>&1 || useradd -m -s /bin/bash remediator
+      install -d -m 0700 -o remediator -g remediator /home/remediator/.ssh
+      if [ -f /tmp/remediator_id_ed25519.pub ]; then
+        cat /tmp/remediator_id_ed25519.pub > /home/remediator/.ssh/authorized_keys
+        chown remediator:remediator /home/remediator/.ssh/authorized_keys
+        chmod 0600 /home/remediator/.ssh/authorized_keys
+        rm -f /tmp/remediator_id_ed25519.pub
+      fi
+    SHELL
   end
 
   config.vm.define "data" do |data|
@@ -29,22 +55,64 @@ Vagrant.configure("2") do |config|
       vb.memory = "512"
       vb.cpus = 1
     end
+    data.vm.provision "file", source: PUB_KEY, destination: "/tmp/remediator_id_ed25519.pub" if File.exist?(PUB_KEY)
+    data.vm.provision "shell", inline: <<-SHELL
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq python3 >/dev/null
+      id -u remediator >/dev/null 2>&1 || useradd -m -s /bin/bash remediator
+      install -d -m 0700 -o remediator -g remediator /home/remediator/.ssh
+      if [ -f /tmp/remediator_id_ed25519.pub ]; then
+        cat /tmp/remediator_id_ed25519.pub > /home/remediator/.ssh/authorized_keys
+        chown remediator:remediator /home/remediator/.ssh/authorized_keys
+        chmod 0600 /home/remediator/.ssh/authorized_keys
+        rm -f /tmp/remediator_id_ed25519.pub
+      fi
+    SHELL
   end
 
   config.vm.define "control" do |control|
     control.vm.hostname = "control"
     control.vm.network "private_network", ip: "192.168.56.10"
     control.vm.network "forwarded_port", guest: 8000, host: 8000
+    control.vm.synced_folder "../..", "/opt/incident-platform", create: true
     control.vm.provider "virtualbox" do |vb|
       vb.memory = "1536"
       vb.cpus = 2
     end
 
+    if File.exist?(PRIV_KEY) && File.exist?(PUB_KEY)
+      control.vm.provision "file", source: PRIV_KEY, destination: "/tmp/remediator_id_ed25519"
+      control.vm.provision "file", source: PUB_KEY, destination: "/tmp/remediator_id_ed25519.pub"
+    end
+
     control.vm.provision "shell", inline: <<-SHELL
       set -euo pipefail
       apt-get update -qq
-      apt-get install -y -qq ansible python3-venv openssh-client >/dev/null
-      su - remediator -c '[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519'
+      apt-get install -y -qq ansible python3-venv python3-pip openssh-client >/dev/null
+      id -u remediator >/dev/null 2>&1 || useradd -m -s /bin/bash remediator
+      id -u incident >/dev/null 2>&1 || useradd --system --home-dir /var/lib/incident-platform --shell /usr/sbin/nologin incident
+
+      install -d -m 0750 -o root -g incident /etc/incident-platform
+      install -d -m 0750 -o incident -g incident /etc/incident-platform/ssh
+      install -d -m 0700 -o remediator -g remediator /home/remediator/.ssh
+
+      if [ -f /tmp/remediator_id_ed25519 ]; then
+        install -m 0400 -o incident -g incident /tmp/remediator_id_ed25519 /etc/incident-platform/ssh/remediator_id_ed25519
+        install -m 0600 -o remediator -g remediator /tmp/remediator_id_ed25519 /home/remediator/.ssh/id_ed25519
+        install -m 0644 -o remediator -g remediator /tmp/remediator_id_ed25519.pub /home/remediator/.ssh/id_ed25519.pub
+        rm -f /tmp/remediator_id_ed25519 /tmp/remediator_id_ed25519.pub
+      fi
+
+      ssh-keyscan -H 192.168.56.11 192.168.56.12 > /etc/incident-platform/ssh/known_hosts 2>/dev/null || true
+      chown incident:incident /etc/incident-platform/ssh/known_hosts
+      chmod 0644 /etc/incident-platform/ssh/known_hosts
+      cp /etc/incident-platform/ssh/known_hosts /home/remediator/.ssh/known_hosts
+      chown remediator:remediator /home/remediator/.ssh/known_hosts
+
+      ansible-playbook \
+        -i /opt/incident-platform/infra/vagrant/ansible/provision_inventory.ini \
+        /opt/incident-platform/infra/vagrant/ansible/setup.yml
     SHELL
   end
 end

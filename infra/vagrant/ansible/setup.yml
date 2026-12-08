@@ -10,10 +10,35 @@
         state: present
         update_cache: true
 
+    - name: Ensure Prometheus Node Exporter is enabled and running
+      ansible.builtin.service:
+        name: prometheus-node-exporter
+        enabled: true
+        state: started
+
     - name: Install Nginx on web targets
       ansible.builtin.apt:
         name: nginx
         state: present
+      when: "'web' in group_names"
+
+    - name: Deploy managed web landing page
+      ansible.builtin.copy:
+        dest: /var/www/html/index.html
+        mode: "0644"
+        content: |
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>Incident Platform Web Node</title></head>
+          <body><h1>Managed Web Node</h1><p>Host: 192.168.56.11</p></body>
+          </html>
+      when: "'web' in group_names"
+
+    - name: Ensure Nginx is enabled and running on web targets
+      ansible.builtin.service:
+        name: nginx
+        enabled: true
+        state: started
       when: "'web' in group_names"
 
     - name: Ensure dedicated remediator service user exists
@@ -49,3 +74,159 @@
       ansible.builtin.service:
         name: ssh
         state: reloaded
+
+- name: Provision control node with Prometheus, Alertmanager, Blackbox, and Incident Platform
+  hosts: control
+  become: true
+
+  tasks:
+    - name: Install monitoring and platform dependencies on control node
+      ansible.builtin.apt:
+        name:
+          - prometheus
+          - prometheus-alertmanager
+          - prometheus-blackbox-exporter
+          - ansible
+          - python3-venv
+          - python3-pip
+        state: present
+        update_cache: true
+
+    - name: Ensure incident system user exists
+      ansible.builtin.user:
+        name: incident
+        system: true
+        home: /var/lib/incident-platform
+        shell: /usr/sbin/nologin
+        create_home: true
+        state: present
+
+    - name: Create platform config and data directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: "/etc/incident-platform", owner: "root", group: "incident", mode: "0750"}
+        - {path: "/etc/incident-platform/ssh", owner: "incident", group: "incident", mode: "0750"}
+        - {path: "/var/lib/incident-platform", owner: "incident", group: "incident", mode: "0750"}
+
+    - name: Generate local webhook and operator tokens if absent
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -f /etc/incident-platform/webhook_token ]; then
+          python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > /etc/incident-platform/webhook_token
+          chown root:prometheus /etc/incident-platform/webhook_token
+          chmod 0640 /etc/incident-platform/webhook_token
+        fi
+        if [ ! -f /etc/incident-platform/env ]; then
+          WH=$(cat /etc/incident-platform/webhook_token)
+          OP=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")')
+          cat > /etc/incident-platform/env <<EOF
+        APP_ENV=development
+        APP_HOST=0.0.0.0
+        APP_PORT=8000
+        SQLITE_DB_PATH=/var/lib/incident-platform/incident_platform.db
+        METRIC_PROFILES_PATH=/opt/incident-platform/config/metric_profiles.yaml
+        PROMETHEUS_URL=http://127.0.0.1:9090
+        LOKI_URL=
+        LLM_PROVIDER=mock
+        SLACK_ENABLED=false
+        DRY_RUN=false
+        AUTO_REMEDIATE=false
+        ANSIBLE_INVENTORY_PATH=/opt/incident-platform/infra/vagrant/ansible/inventory.ini
+        WEBHOOK_AUTH_TOKEN=${WH}
+        OPERATOR_TOKENS_JSON={"${OP}":"vagrant-operator"}
+        EOF
+          chown root:incident /etc/incident-platform/env
+          chmod 0640 /etc/incident-platform/env
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Create Python venv and install incident-platform package
+      ansible.builtin.pip:
+        name: /opt/incident-platform
+        virtualenv: /opt/incident-platform/.venv
+        virtualenv_command: python3 -m venv
+
+    - name: Install Prometheus configuration
+      ansible.builtin.copy:
+        src: /opt/incident-platform/infra/vagrant/prometheus/prometheus.yml
+        dest: /etc/prometheus/prometheus.yml
+        remote_src: true
+        mode: "0644"
+      notify: Restart Prometheus
+
+    - name: Install Prometheus alert rules
+      ansible.builtin.copy:
+        src: /opt/incident-platform/infra/vagrant/prometheus/alert.rules.yml
+        dest: /etc/prometheus/alert.rules.yml
+        remote_src: true
+        mode: "0644"
+      notify: Restart Prometheus
+
+    - name: Install Alertmanager configuration
+      ansible.builtin.copy:
+        src: /opt/incident-platform/infra/vagrant/alertmanager/alertmanager.yml
+        dest: /etc/prometheus/alertmanager.yml
+        remote_src: true
+        mode: "0644"
+      notify: Restart Alertmanager
+
+    - name: Install Blackbox Exporter configuration
+      ansible.builtin.copy:
+        src: /opt/incident-platform/infra/vagrant/blackbox/blackbox.yml
+        dest: /etc/prometheus/blackbox.yml
+        remote_src: true
+        mode: "0644"
+      notify: Restart Blackbox Exporter
+
+    - name: Install incident-platform systemd unit
+      ansible.builtin.copy:
+        src: /opt/incident-platform/infra/vagrant/systemd/incident-platform.service
+        dest: /etc/systemd/system/incident-platform.service
+        remote_src: true
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart incident-platform
+
+    - name: Enable and start monitoring and incident-platform services
+      ansible.builtin.service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - prometheus
+        - prometheus-alertmanager
+        - prometheus-blackbox-exporter
+        - incident-platform
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart Prometheus
+      ansible.builtin.service:
+        name: prometheus
+        state: restarted
+
+    - name: Restart Alertmanager
+      ansible.builtin.service:
+        name: prometheus-alertmanager
+        state: restarted
+
+    - name: Restart Blackbox Exporter
+      ansible.builtin.service:
+        name: prometheus-blackbox-exporter
+        state: restarted
+
+    - name: Restart incident-platform
+      ansible.builtin.service:
+        name: incident-platform
+        state: restarted

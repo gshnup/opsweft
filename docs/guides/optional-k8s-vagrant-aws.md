@@ -29,11 +29,13 @@ Requires `docker`, `kind`, `kubectl`, and `helm`.
 
 ## 2. Multi-VM Linux SSH Remediation (`infra/vagrant/`)
 
-Requires `vagrant` and `virtualbox`.
+Requires Windows `vagrant` (`.msi` requiring Admin installation) and `virtualbox` (`VBoxManage`).
 
 - Defines 3 isolated Ubuntu 22.04 VMs (`control`: `192.168.56.10`, `web`: `192.168.56.11`, `data`: `192.168.56.12`).
-- `infra/vagrant/ansible/setup.yml` provisions dedicated service user `remediator`, disables root SSH login (`PermitRootLogin no`), and configures scoped `/etc/sudoers.d/remediator` permitting ONLY `systemctl restart/status` on `nginx` and `prometheus-node-exporter`.
-- `infra/vagrant/systemd/incident-platform.service` provides a hardened systemd unit (`NoNewPrivileges=yes`, `ProtectSystem=strict`, bounded `ReadWritePaths`).
+- `infra/vagrant/Vagrantfile` disables `/vagrant` synced folders on `web`/`data`, mounts the repository at `/opt/incident-platform` on `control`, generates an ephemeral gitignored SSH keypair in `.vagrant/remediator_ssh/`, distributes `authorized_keys` to `web`/`data`, pins `known_hosts`, and runs `ansible-playbook -i provision_inventory.ini setup.yml`.
+- `infra/vagrant/ansible/setup.yml` provisions `prometheus-node-exporter` + `nginx` + `remediator` scoped `/etc/sudoers.d/remediator` + `PermitRootLogin no` on targets, and installs `prometheus`, `prometheus-alertmanager`, `prometheus-blackbox-exporter`, `incident` service user, `/etc/incident-platform/env` + `/etc/incident-platform/ssh/remediator_id_ed25519` (`0400`), and `incident-platform.service` on `control`.
+- `infra/vagrant/ansible/inventory.ini` restricts runtime `AnsibleExecutor` strictly to `web` and `data` (`control` is excluded from remediation targets and placed only in `provision_inventory.ini`).
+- `infra/vagrant/systemd/incident-platform.service` runs hardened systemd isolation (`NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, bounded `ReadWritePaths=/var/lib/incident-platform`).
 
 ## 3. Optional AWS EKS Hardened Infrastructure (`infra/terraform/`)
 
