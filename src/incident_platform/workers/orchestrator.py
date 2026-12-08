@@ -27,7 +27,11 @@ from incident_platform.diagnosis.llm import (
 from incident_platform.observability.logging import log_event
 from incident_platform.observability.metrics import CIRCUIT_BREAKER_OPEN
 from incident_platform.remediation.ansible_executor import AnsibleExecutor
-from incident_platform.remediation.executor import DryRunExecutor, RemediationExecutor
+from incident_platform.remediation.executor import (
+    DryRunExecutor,
+    RemediationExecutor,
+    SecurityValidationError,
+)
 from incident_platform.reporting.slack import SlackNotifier
 from incident_platform.schemas import (
     ActionType,
@@ -168,6 +172,14 @@ class IncidentOrchestrator:
         diagnosis = await self.investigator.diagnose(alert_meta, bundle)
         await self.store.run_write(self.store.save_diagnosis, incident_id, diagnosis)
 
+        latest_detail = self.store.get_incident_detail(incident_id)
+        if latest_detail is None or latest_detail["incident"]["status"] in (
+            IncidentStatus.RESOLVED.value,
+            IncidentStatus.ESCALATED.value,
+            IncidentStatus.RECOVERED.value,
+        ):
+            return
+
         await self.store.run_write(
             self.store.update_incident_status,
             incident_id,
@@ -262,9 +274,19 @@ class IncidentOrchestrator:
                 dry_run=True,
             )
             started_at = datetime.now(UTC)
-            dry_res = await DryRunExecutor(
-                self.settings.ANSIBLE_PLAYBOOK_DIR, self.settings.ANSIBLE_INVENTORY_PATH
-            ).execute(exec_req)
+            try:
+                dry_res = await DryRunExecutor(
+                    self.settings.ANSIBLE_PLAYBOOK_DIR, self.settings.ANSIBLE_INVENTORY_PATH
+                ).execute(exec_req)
+            except SecurityValidationError as exc:
+                await self.store.run_write(
+                    self.store.update_incident_status,
+                    incident_id,
+                    IncidentStatus.ESCALATED,
+                    "dry_run_executor",
+                    {"security_validation_error": str(exc)},
+                )
+                return
             await self.store.run_write(
                 self.store.save_execution_result,
                 decision.decision_id,
@@ -294,6 +316,8 @@ class IncidentOrchestrator:
 
         if decision.execution_mode == ExecutionMode.APPROVAL_REQUIRED:
             apr_id = await self.approvals.request_approval(decision)
+            if not apr_id:
+                return
             await self.store.run_write(
                 self.store.update_incident_status,
                 incident_id,

@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS incidents (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_active_dedup
 ON incidents(dedup_key)
-WHERE status NOT IN ('RESOLVED', 'ESCALATED');
+WHERE status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED');
 
 CREATE INDEX IF NOT EXISTS idx_incidents_service_instance
 ON incidents(service, instance, status);
@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS verification_results (
 
 CREATE TABLE IF NOT EXISTS audit_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    incident_id TEXT REFERENCES incidents(incident_id) ON DELETE CASCADE,
+    incident_id TEXT,
     event_type TEXT NOT NULL,
     actor TEXT NOT NULL,
     from_state TEXT,
@@ -221,7 +221,7 @@ class SQLiteStore:
     def __init__(self, db_path: Path, max_attempts: int = 3) -> None:
         self.db_path = db_path
         self.max_attempts = max_attempts
-        self._write_lock = threading.Lock()
+        self._write_lock = threading.RLock()
         self._async_write_lock = asyncio.Lock()
         self._conn: sqlite3.Connection | None = None
 
@@ -241,11 +241,25 @@ class SQLiteStore:
         conn.execute("PRAGMA foreign_keys = ON;")
         with self._write_lock:
             conn.executescript(SCHEMA_SQL)
+            # Upgrade idx_active_dedup cleanly for pre-existing DB files
+            conn.execute("DROP INDEX IF EXISTS idx_active_dedup;")
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_active_dedup
+                ON incidents(dedup_key)
+                WHERE status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED')
+                """
+            )
             now_str = _iso(_utc_now())
             conn.execute(
                 "INSERT OR IGNORE INTO system_state(key, value_json, updated_at) "
                 "VALUES ('circuit_breaker', ?, ?)",
                 (json.dumps({"open": False, "consecutive_failures": 0}), now_str),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO system_state(key, value_json, updated_at) "
+                "VALUES ('audit_chain_anchor', ?, ?)",
+                (json.dumps({"hash": "0" * 64}), now_str),
             )
         self._conn = conn
 
@@ -371,7 +385,8 @@ class SQLiteStore:
 
     def check_health(self) -> bool:
         try:
-            row = self.conn.execute("PRAGMA quick_check;").fetchone()
+            with self._write_lock:
+                row = self.conn.execute("PRAGMA quick_check;").fetchone()
             return bool(row and row[0] == "ok")
         except sqlite3.Error:
             return False
@@ -409,7 +424,7 @@ class SQLiteStore:
                 """
                 SELECT incident_id, status, last_seen_at
                 FROM incidents
-                WHERE dedup_key = ? AND status NOT IN ('RESOLVED', 'ESCALATED')
+                WHERE dedup_key = ? AND status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED')
                 LIMIT 1
                 """,
                 (alert.dedup_key,),
@@ -455,7 +470,7 @@ class SQLiteStore:
                 SELECT incident_id, status
                 FROM incidents
                 WHERE service = ? AND instance = ?
-                  AND status NOT IN ('RESOLVED', 'ESCALATED')
+                  AND status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED')
                   AND last_seen_at >= ?
                 ORDER BY opened_at DESC
                 LIMIT 1
@@ -585,6 +600,7 @@ class SQLiteStore:
                 SELECT incident_id, status
                 FROM incidents
                 WHERE dedup_key = ? AND status NOT IN ('RESOLVED', 'ESCALATED')
+                ORDER BY last_seen_at DESC
                 LIMIT 1
                 """,
                 (alert.dedup_key,),
@@ -669,6 +685,17 @@ class SQLiteStore:
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         attempts_cap = 1 if job_type == JobType.EXECUTE else (max_attempts or self.max_attempts)
         with self.write_transaction() as c:
+            if job_type == JobType.EXECUTE:
+                inc_row = c.execute(
+                    "SELECT status FROM incidents WHERE incident_id = ?",
+                    (incident_id,),
+                ).fetchone()
+                if inc_row is None or str(inc_row["status"]) in (
+                    IncidentStatus.RESOLVED.value,
+                    IncidentStatus.ESCALATED.value,
+                    IncidentStatus.RECOVERED.value,
+                ):
+                    return None
             existing = c.execute(
                 "SELECT job_id FROM job_queue WHERE idempotency_key = ?",
                 (idempotency_key,),
@@ -1025,6 +1052,16 @@ class SQLiteStore:
         now = _utc_now()
         exp = now + timedelta(seconds=ttl_seconds)
         with self.write_transaction() as c:
+            inc_row = c.execute(
+                "SELECT status FROM incidents WHERE incident_id = ?",
+                (decision.incident_id,),
+            ).fetchone()
+            if inc_row is None or str(inc_row["status"]) in (
+                IncidentStatus.RESOLVED.value,
+                IncidentStatus.ESCALATED.value,
+                IncidentStatus.RECOVERED.value,
+            ):
+                return ""
             c.execute(
                 """
                 INSERT INTO approvals(
@@ -1293,10 +1330,11 @@ class SQLiteStore:
         return expired_incidents
 
     def has_execution_idempotency_key(self, idempotency_key: str) -> bool:
-        row = self.conn.execute(
-            "SELECT execution_id FROM remediation_executions WHERE idempotency_key = ?",
-            (idempotency_key,),
-        ).fetchone()
+        with self._write_lock:
+            row = self.conn.execute(
+                "SELECT execution_id FROM remediation_executions WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
         return row is not None
 
     def save_execution_result(
@@ -1363,21 +1401,23 @@ class SQLiteStore:
 
     def recent_real_executions(self, target_host: str, window_seconds: int) -> list[dict[str, Any]]:
         cutoff = _iso(_utc_now() - timedelta(seconds=window_seconds))
-        rows = self.conn.execute(
-            """
-            SELECT execution_id, status, started_at
-            FROM remediation_executions
-            WHERE target_host = ? AND dry_run = 0 AND started_at >= ?
-            ORDER BY started_at DESC
-            """,
-            (target_host, cutoff),
-        ).fetchall()
+        with self._write_lock:
+            rows = self.conn.execute(
+                """
+                SELECT execution_id, status, started_at
+                FROM remediation_executions
+                WHERE target_host = ? AND dry_run = 0 AND started_at >= ?
+                ORDER BY started_at DESC
+                """,
+                (target_host, cutoff),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def get_circuit_breaker_state(self) -> dict[str, Any]:
-        row = self.conn.execute(
-            "SELECT value_json FROM system_state WHERE key = 'circuit_breaker'"
-        ).fetchone()
+        with self._write_lock:
+            row = self.conn.execute(
+                "SELECT value_json FROM system_state WHERE key = 'circuit_breaker'"
+            ).fetchone()
         if row is None:
             return {"open": False, "consecutive_failures": 0}
         return dict(json.loads(str(row["value_json"])))
@@ -1442,130 +1482,162 @@ class SQLiteStore:
     def list_incidents(
         self, status: str | None = None, limit: int = 50, offset: int = 0
     ) -> list[dict[str, Any]]:
-        if status:
-            rows = self.conn.execute(
-                """
-                SELECT * FROM incidents WHERE status = ?
-                ORDER BY opened_at DESC LIMIT ? OFFSET ?
-                """,
-                (status, limit, offset),
-            ).fetchall()
-        else:
-            rows = self.conn.execute(
-                "SELECT * FROM incidents ORDER BY opened_at DESC LIMIT ? OFFSET ?",
-                (limit, offset),
-            ).fetchall()
+        with self._write_lock:
+            if status:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM incidents WHERE status = ?
+                    ORDER BY opened_at DESC LIMIT ? OFFSET ?
+                    """,
+                    (status, limit, offset),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT * FROM incidents ORDER BY opened_at DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
+                ).fetchall()
         return [dict(r) for r in rows]
 
     def get_incident_detail(self, incident_id: str) -> dict[str, Any] | None:
-        inc = self.conn.execute(
-            "SELECT * FROM incidents WHERE incident_id = ?",
-            (incident_id,),
-        ).fetchone()
-        if inc is None:
-            return None
-        return {
-            "incident": dict(inc),
-            "alert_events": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM alert_events WHERE incident_id = ? ORDER BY id ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "telemetry_snapshots": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM telemetry_snapshots WHERE incident_id = ? ORDER BY id ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "diagnoses": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM diagnoses WHERE incident_id = ? ORDER BY created_at ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "decisions": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM remediation_decisions "
-                    "WHERE incident_id = ? ORDER BY created_at ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "approvals": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM approvals WHERE incident_id = ? ORDER BY created_at ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "executions": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM remediation_executions "
-                    "WHERE incident_id = ? ORDER BY started_at ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "verifications": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM verification_results "
-                    "WHERE incident_id = ? ORDER BY verified_at ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-            "audit_events": [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT * FROM audit_events WHERE incident_id = ? ORDER BY id ASC",
-                    (incident_id,),
-                ).fetchall()
-            ],
-        }
+        with self._write_lock:
+            inc = self.conn.execute(
+                "SELECT * FROM incidents WHERE incident_id = ?",
+                (incident_id,),
+            ).fetchone()
+            if inc is None:
+                return None
+            return {
+                "incident": dict(inc),
+                "alert_events": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM alert_events WHERE incident_id = ? ORDER BY id ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "telemetry_snapshots": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM telemetry_snapshots WHERE incident_id = ? ORDER BY id ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "diagnoses": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM diagnoses WHERE incident_id = ? ORDER BY created_at ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "decisions": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM remediation_decisions "
+                        "WHERE incident_id = ? ORDER BY created_at ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "approvals": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM approvals WHERE incident_id = ? ORDER BY created_at ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "executions": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM remediation_executions "
+                        "WHERE incident_id = ? ORDER BY started_at ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "verifications": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM verification_results "
+                        "WHERE incident_id = ? ORDER BY verified_at ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+                "audit_events": [
+                    dict(r)
+                    for r in self.conn.execute(
+                        "SELECT * FROM audit_events WHERE incident_id = ? ORDER BY id ASC",
+                        (incident_id,),
+                    ).fetchall()
+                ],
+            }
 
     def get_queue_counts(self) -> dict[str, int]:
         counts = {s.value: 0 for s in JobStatus}
-        rows = self.conn.execute(
-            "SELECT status, COUNT(*) AS cnt FROM job_queue GROUP BY status"
-        ).fetchall()
+        with self._write_lock:
+            rows = self.conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM job_queue GROUP BY status"
+            ).fetchall()
         for r in rows:
             counts[str(r["status"])] = int(r["cnt"])
         return counts
 
     def prune_retention(self, incident_days: int, audit_days: int) -> dict[str, int]:
         now = _utc_now()
+        now_iso = _iso(now)
         inc_cutoff = _iso(now - timedelta(days=incident_days))
         audit_cutoff = _iso(now - timedelta(days=audit_days))
         with self.write_transaction() as c:
             cur_inc = c.execute(
                 """
                 DELETE FROM incidents
-                WHERE status IN ('RESOLVED', 'ESCALATED') AND last_seen_at < ?
+                WHERE status IN ('RESOLVED', 'ESCALATED', 'RECOVERED') AND last_seen_at < ?
                 """,
                 (inc_cutoff,),
             )
-            cur_aud = c.execute(
-                "DELETE FROM audit_events WHERE incident_id IS NULL AND created_at < ?",
+            deleted_incidents = cur_inc.rowcount
+            last_pruned = c.execute(
+                """
+                SELECT id, event_hash FROM audit_events
+                WHERE created_at < ?
+                ORDER BY id DESC LIMIT 1
+                """,
                 (audit_cutoff,),
-            )
-            c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-        return {"deleted_incidents": cur_inc.rowcount, "deleted_orphan_audits": cur_aud.rowcount}
+            ).fetchone()
+            deleted_audits = 0
+            if last_pruned is not None:
+                c.execute(
+                    """
+                    INSERT OR REPLACE INTO system_state(key, value_json, updated_at)
+                    VALUES ('audit_chain_anchor', ?, ?)
+                    """,
+                    (json.dumps({"hash": str(last_pruned["event_hash"])}), now_iso),
+                )
+                cur_aud = c.execute(
+                    "DELETE FROM audit_events WHERE id <= ?",
+                    (int(last_pruned["id"]),),
+                )
+                deleted_audits = cur_aud.rowcount
+        with self._write_lock:
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        return {"deleted_incidents": deleted_incidents, "deleted_audit_events": deleted_audits}
 
     def verify_audit_chain(self) -> bool:
         """Verify prev_event_hash linkage and SHA-256 digests across audit_events."""
-        rows = self.conn.execute(
-            """
-            SELECT incident_id, event_type, actor, from_state, to_state,
-                   prev_event_hash, event_hash, details_json, created_at
-            FROM audit_events
-            ORDER BY id ASC
-            """
-        ).fetchall()
-        expected_prev = "0" * 64
+        with self._write_lock:
+            anchor_row = self.conn.execute(
+                "SELECT value_json FROM system_state WHERE key = 'audit_chain_anchor'"
+            ).fetchone()
+            rows = self.conn.execute(
+                """
+                SELECT incident_id, event_type, actor, from_state, to_state,
+                       prev_event_hash, event_hash, details_json, created_at
+                FROM audit_events
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        expected_prev = (
+            str(json.loads(str(anchor_row["value_json"])).get("hash", "0" * 64))
+            if anchor_row is not None
+            else ("0" * 64)
+        )
         for row in rows:
             if str(row["prev_event_hash"]) != expected_prev:
                 return False

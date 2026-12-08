@@ -7,7 +7,7 @@ Every integration point from the baseline Korrelate and Autonomous Incident Reme
 1. **Dry-Run by Default (`DRY_RUN=true`, `AUTO_REMEDIATE=false`)**
    - Live infrastructure mutations require explicitly setting `DRY_RUN=false` and passing either `AUTO_REMEDIATE=true` (for explicitly allowed safe actions) or an authenticated operator approval.
 2. **Fail-Closed on Unknown Telemetry**
-   - If Prometheus is unreachable, times out, returns HTTP 5xx, or returns an empty series for required health probes, `PolicyEngine` refuses automatic restarts and routes to `MANUAL_ESCALATION` or `NO_ACTION` with explicit missing-signal context.
+   - If Prometheus is unreachable, times out, returns HTTP 5xx, or returns an empty series for required health probes, `PolicyEngine` refuses automatic restarts and routes to `ESCALATE_HUMAN` (`SUPPRESSED` -> `ESCALATED`) with explicit missing-signal context.
 3. **Cooldown, Retry Budget & Circuit Breaker**
    - Per-target cooldown (`COOLDOWN_SECONDS=300` default) and windowed retry budgets (`MAX_RETRIES_PER_WINDOW=2` within `RETRY_WINDOW_SECONDS=1800`) stop restart loops.
    - Repeated remediation/verification failures trip the persistent SQLite global circuit breaker (`CIRCUIT_BREAKER_THRESHOLD=3`), blocking all new automated and approval-queued executions until reset via `POST /api/v1/system/circuit-breaker/reset`.

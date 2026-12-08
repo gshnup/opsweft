@@ -9,7 +9,7 @@ stateDiagram-v2
     [*] --> OPEN: Webhook Accepted (202)
     OPEN --> INVESTIGATING: Claim INVESTIGATE Job
     INVESTIGATING --> DECIDING: Telemetry + Grounded Diagnosis
-    DECIDING --> NO_ACTION_REQUIRED: Policy Blocks / Low Severity
+    DECIDING --> SUPPRESSED_NO_ACTION: Policy Healthy / Cooldown Block
     DECIDING --> AWAITING_APPROVAL: Requires Operator Approval
     DECIDING --> EXECUTING: Auto-Remediate Safe Policy
     AWAITING_APPROVAL --> EXECUTING: Bound Operator Approve

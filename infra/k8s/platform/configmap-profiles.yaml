@@ -10,6 +10,7 @@ data:
   METRIC_PROFILES_PATH: "/app/config/metric_profiles.yaml"
   PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
   LOKI_URL: "http://loki.monitoring.svc.cluster.local:3100"
+  ANSIBLE_INVENTORY_PATH: "/app/config/compose_inventory.ini"
   DRY_RUN: "true"
   AUTO_REMEDIATE: "false"
   DQN_MODE: "disabled"
@@ -41,6 +42,9 @@ data:
             prom_instance: "mock-web-target:80"
             probe_target: "http://mock-web-target/"
             ansible_host: "mock-web-target"
+            promql:
+              target_up: 'min(up{job="blackbox-http"})'
+              http_probe_success: 'min(probe_success{job="blackbox-http",instance="{probe_target}"})'
         promql:
           target_up: 'min(up{instance="{prom_instance}"})'
           cpu_utilization: '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle",instance="{prom_instance}"}[2m])))'

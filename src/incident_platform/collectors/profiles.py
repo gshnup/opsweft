@@ -70,6 +70,7 @@ class ProfileRegistry:
                 continue
             targets = raw.get("targets", {})
             matched_target: ResolvedTarget | None = None
+            target_promql_override: dict[str, str] | None = None
             for t_name, t_cfg in targets.items():
                 prom_inst = str(t_cfg.get("prom_instance", ""))
                 probe_tgt = t_cfg.get("probe_target")
@@ -87,6 +88,8 @@ class ProfileRegistry:
                         probe_target=str(probe_tgt) if probe_tgt else None,
                         ansible_host=str(ans_host) if ans_host else None,
                     )
+                    if isinstance(t_cfg.get("promql"), dict):
+                        target_promql_override = dict(t_cfg["promql"])
                     break
 
             if matched_target is not None or svc_lower == prof_name.lower():
@@ -97,8 +100,13 @@ class ProfileRegistry:
                         probe_target=None,
                         ansible_host=None,
                     )
+                base_promql = (
+                    target_promql_override
+                    if target_promql_override is not None
+                    else dict(raw.get("promql", {}))
+                )
                 rendered_promql: dict[str, str] = {}
-                for metric_key, template in dict(raw.get("promql", {})).items():
+                for metric_key, template in base_promql.items():
                     if "{probe_target}" in template and not matched_target.probe_target:
                         continue
                     rendered_promql[metric_key] = template.replace(

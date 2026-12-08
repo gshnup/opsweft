@@ -30,7 +30,7 @@ class LokiClient:
     async def collect(
         self, logql: str | None, limit: int = 50, window_minutes: int = 10
     ) -> LogSnapshot:
-        if not logql:
+        if not self.base_url or not logql:
             return LogSnapshot(status=CollectionStatus.NOT_CONFIGURED)
 
         end = datetime.now(UTC)

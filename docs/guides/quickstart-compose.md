@@ -62,7 +62,7 @@ for i in $(seq 1 40); do curl -s -o /dev/null http://localhost:8088/crash; done
 
 1. Within ~30–45 seconds, Prometheus evaluates `PaymentServiceHighErrorRate` (`paymentservice_requests_total`).
 2. Alertmanager sends a Bearer-authenticated webhook to `incident-platform` (`202 Accepted`).
-3. `incident-platform` queries `paymentservice` PromQL metrics + Grafana Alloy → Loki logs, builds an evidence bundle, investigates via `Ollama`/`Mock` fallback, records `NO_ACTION` (application faults do not restart host daemons), and logs a redacted Slack notification block.
+3. `incident-platform` queries `paymentservice` PromQL metrics + Grafana Alloy → Loki logs, builds an evidence bundle, investigates via `Ollama`/`Mock` fallback, records `ESCALATE_HUMAN` (`ExecutionMode.SUPPRESSED`, reason `RULE_APP_INVESTIGATION_ONLY` — application faults never trigger host restarts), and logs a redacted Slack notification block.
 4. Inspect the correlated incident with your operator bearer token:
 
 ```bash

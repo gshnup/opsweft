@@ -25,6 +25,9 @@ profiles:
         prom_instance: "mock-web-target:80"
         probe_target: "http://mock-web-target/"
         ansible_host: "mock-web-target"
+        promql:
+          target_up: 'min(up{job="blackbox-http"})'
+          http_probe_success: 'min(probe_success{job="blackbox-http",instance="{probe_target}"})'
       data:
         prom_instance: "192.168.56.12:9100"
         probe_target: null

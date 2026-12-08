@@ -12,7 +12,7 @@
 - **Fix:** Verify `.secrets/webhook_token` contains the exact bearer token in `.env` (`WEBHOOK_AUTH_TOKEN`) with no trailing newline mismatch.
 
 ### 3. PolicyEngine refuses restart with "telemetry unknown / unavailable"
-- **Symptom:** Incident routes to `NO_ACTION` / `ESCALATED` when Prometheus shows empty metrics.
+- **Symptom:** Incident routes to `ESCALATED` (`ESCALATE_HUMAN` / `BLOCK_UNKNOWN_TELEMETRY_*`) when Prometheus shows empty metrics.
 - **Cause:** Fail-closed design refuses guessing health from empty Prometheus series (`EMPTY` / `UNAVAILABLE`).
 - **Fix:** Check `http://localhost:9090/targets` in Prometheus to verify `paymentservice`, `incident-platform`, and `blackbox-http` targets are `UP`.
 

@@ -13,7 +13,8 @@ services:
       METRIC_PROFILES_PATH: /app/config/metric_profiles.yaml
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_URL: ${COMPOSE_OLLAMA_URL:-http://host.docker.internal:11434}
+      ANSIBLE_INVENTORY_PATH: /app/config/compose_inventory.ini
       DRY_RUN: ${DRY_RUN:-true}
     ports:
       - "8000:8000"

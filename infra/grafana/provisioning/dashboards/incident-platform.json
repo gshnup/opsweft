@@ -21,7 +21,8 @@
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
       "gridPos": {"h": 6, "w": 8, "x": 8, "y": 0},
       "targets": [
-        {"expr": "sum by (outcome) (rate(incident_webhooks_received_total[1m]))", "legendFormat": "{{outcome}}"}
+        {"expr": "sum by (outcome) (incident_webhooks_received_total)", "legendFormat": "total:{{outcome}}"},
+        {"expr": "sum by (outcome) (rate(incident_webhooks_received_total[1m]))", "legendFormat": "rate:{{outcome}}"}
       ]
     },
     {
@@ -64,7 +65,7 @@
       "gridPos": {"h": 7, "w": 8, "x": 16, "y": 6},
       "targets": [
         {"expr": "paymentservice_error_rate", "legendFormat": "error_rate_gauge"},
-        {"expr": "sum by (status_code) (rate(paymentservice_requests_total[1m]))", "legendFormat": "rps:{{status_code}}"}
+        {"expr": "sum by (status_code) (increase(paymentservice_requests_total[5m]))", "legendFormat": "5m:{{status_code}}"}
       ]
     }
   ],

@@ -52,7 +52,10 @@ def validate_execution_request(
     if not _HOST_TOKEN_RE.match(request.target_host):
         raise SecurityValidationError(f"Target host {request.target_host!r} has invalid syntax")
 
-    if allowed_hosts and request.target_host not in allowed_hosts:
+    if not allowed_hosts:
+        raise SecurityValidationError("No allowlisted target hosts loaded from inventory")
+
+    if request.target_host not in allowed_hosts:
         raise SecurityValidationError(
             f"Target host {request.target_host!r} is not in allowlisted inventory"
         )
