@@ -13,6 +13,7 @@ from incident_platform.correlation.service import CorrelationService
 from incident_platform.ingestion.rate_limiter import SlidingWindowRateLimiter
 from incident_platform.ingestion.routes import build_router
 from incident_platform.observability.logging import configure_logging, log_event
+from incident_platform.reporting.slack import SlackNotifier
 from incident_platform.storage.sqlite import SQLiteStore
 from incident_platform.workers.orchestrator import IncidentOrchestrator
 from incident_platform.workers.runner import (
@@ -53,6 +54,11 @@ def create_app(
             lease_seconds=cfg.WORKER_LEASE_SECONDS,
         )
         app.state.worker_pool = worker_pool
+        app.state.notifier = getattr(processor, "notifier", None) or SlackNotifier(
+            enabled=cfg.live_slack_active,
+            webhook_url=cfg.SLACK_WEBHOOK_URL.get_secret_value(),
+            timeout_seconds=cfg.SLACK_TIMEOUT_SECONDS,
+        )
         await worker_pool.start()
         log_event(
             app_logger,
@@ -80,6 +86,7 @@ def create_app(
     app.state.correlator = correlator
     app.state.rate_limiter = rate_limiter
     app.state.custom_processor = None
+    app.state.notifier = None
     app.include_router(build_router())
     return app
 

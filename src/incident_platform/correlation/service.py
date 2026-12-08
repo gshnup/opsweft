@@ -113,6 +113,9 @@ class CorrelationService:
                         {
                             "incident_id": inc_id,
                             "alertname": alert.alertname,
+                            "service": alert.service,
+                            "instance": alert.instance,
+                            "severity": alert.severity,
                             "cancelled_approvals": cancelled,
                         }
                     )

@@ -8,7 +8,16 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -81,6 +90,27 @@ def enforce_rate_limit(request: Request) -> None:
         )
 
 
+def _enqueue_resolved_notifications(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    resolved_items: list[dict[str, object]],
+) -> None:
+    notifier = getattr(request.app.state, "notifier", None)
+    if notifier is None or not resolved_items:
+        return
+    for item in resolved_items:
+        background_tasks.add_task(
+            notifier.notify,
+            event_type="INCIDENT_RESOLVED",
+            incident_id=str(item.get("incident_id", "")),
+            alertname=str(item.get("alertname", "UnknownAlert")),
+            service=str(item.get("service", "unknown")),
+            instance=str(item.get("instance", "global")),
+            severity=str(item.get("severity", "info")),
+            note="Resolved by upstream Alertmanager notification.",
+        )
+
+
 def build_router() -> APIRouter:
     router = APIRouter()
 
@@ -118,7 +148,10 @@ def build_router() -> APIRouter:
         "/api/v1/alerts/webhook",
         dependencies=[Depends(enforce_rate_limit), Depends(require_webhook_auth)],
     )
-    async def ingest_alertmanager_webhook(request: Request) -> JSONResponse:
+    async def ingest_alertmanager_webhook(
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ) -> JSONResponse:
         t0 = time.perf_counter()
         settings: Settings = request.app.state.settings
         raw_body = await request.body()
@@ -144,6 +177,8 @@ def build_router() -> APIRouter:
         summary = await store.run_write(correlator.ingest_batch_sync, payload)
         if summary.accepted:
             worker_pool.notify()
+        if summary.resolved:
+            _enqueue_resolved_notifications(request, background_tasks, summary.resolved)
 
         elapsed = time.perf_counter() - t0
         WEBHOOK_ACK_LATENCY.observe(elapsed)
@@ -260,6 +295,7 @@ def build_router() -> APIRouter:
     @router.post("/api/v1/test/simulate")
     async def simulate_incident(
         request: Request,
+        background_tasks: BackgroundTasks,
         payload: AlertmanagerWebhookPayload,
         principal: str = Depends(require_operator_principal),
     ) -> JSONResponse:
@@ -275,6 +311,8 @@ def build_router() -> APIRouter:
         summary = await store.run_write(correlator.ingest_batch_sync, payload)
         if summary.accepted:
             worker_pool.notify()
+        if summary.resolved:
+            _enqueue_resolved_notifications(request, background_tasks, summary.resolved)
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={

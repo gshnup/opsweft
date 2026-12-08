@@ -126,14 +126,19 @@ class Settings(BaseSettings):
             raise ValueError("WEBHOOK_AUTH_TOKEN is mandatory when APP_ENV=production")
 
         slack_url = self.SLACK_WEBHOOK_URL.get_secret_value().strip()
-        if self.SLACK_ENABLED and (
-            not slack_url
-            or "YOUR/WEBHOOK/URL" in slack_url
-            or not slack_url.startswith("https://hooks.slack.com/services/")
-        ):
-            raise ValueError(
-                "SLACK_ENABLED=true requires a valid replacement Slack Incoming Webhook URL"
-            )
+        if self.SLACK_ENABLED:
+            prefix = "https://hooks.slack.com/services/"
+            parts = [p for p in slack_url.removeprefix(prefix).split("/") if p]
+            if (
+                not slack_url
+                or "YOUR/WEBHOOK/URL" in slack_url
+                or "REPLACE" in slack_url.upper()
+                or not slack_url.startswith(prefix)
+                or len(parts) < 3
+            ):
+                raise ValueError(
+                    "SLACK_ENABLED=true requires a valid replacement Slack Incoming Webhook URL"
+                )
 
         return self
 

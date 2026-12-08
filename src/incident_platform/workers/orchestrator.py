@@ -145,6 +145,16 @@ class IncidentOrchestrator:
             IncidentStatus.INVESTIGATING,
             "orchestrator",
         )
+        if inc["status"] == IncidentStatus.DETECTED.value:
+            await self.notifier.notify(
+                event_type="INCIDENT_OPENED",
+                incident_id=incident_id,
+                alertname=alertname,
+                service=service,
+                instance=instance,
+                severity=severity,
+                note=f"Opened incident for {alertname}; collecting Prometheus and Loki telemetry.",
+            )
 
         profile = self.profiles.resolve(service, instance)
         metrics, logs = await asyncio.gather(
@@ -524,6 +534,16 @@ class IncidentOrchestrator:
             {"reason": ver_res.reason},
         )
         await self.notifier.notify(
+            event_type="VERIFICATION_FAILED",
+            incident_id=incident_id,
+            alertname=str(inc["alertname"]),
+            service=str(inc["service"]),
+            instance=str(inc["instance"]),
+            severity=str(inc["severity"]),
+            verification=ver_res,
+            note=f"Recovery verification failed: {ver_res.reason}",
+        )
+        await self.notifier.notify(
             event_type="INCIDENT_ESCALATED",
             incident_id=incident_id,
             alertname=str(inc["alertname"]),
@@ -531,5 +551,5 @@ class IncidentOrchestrator:
             instance=str(inc["instance"]),
             severity=str(inc["severity"]),
             verification=ver_res,
-            note=f"Verification failed: {ver_res.reason}",
+            note=f"Escalated after verification failure: {ver_res.reason}",
         )

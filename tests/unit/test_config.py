@@ -35,6 +35,24 @@ def test_production_requires_webhook_auth_token() -> None:
 def test_slack_enabled_requires_valid_webhook_url() -> None:
     with pytest.raises(ValidationError, match="SLACK_ENABLED=true"):
         Settings(_env_file=None, SLACK_ENABLED=True, SLACK_WEBHOOK_URL="")
+    with pytest.raises(ValidationError, match="SLACK_ENABLED=true"):
+        Settings(
+            _env_file=None,
+            SLACK_ENABLED=True,
+            SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T000/B000/REPLACE_ME",
+        )
+    with pytest.raises(ValidationError, match="SLACK_ENABLED=true"):
+        Settings(
+            _env_file=None,
+            SLACK_ENABLED=True,
+            SLACK_WEBHOOK_URL="https://hooks.slack.com/services/only-one-part",
+        )
+    valid = Settings(
+        _env_file=None,
+        SLACK_ENABLED=True,
+        SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T999/B888/AuthorizedLocalTestOnly",
+    )
+    assert valid.live_slack_active is True
 
 
 def test_operator_principal_resolution_uses_server_mapping() -> None:
