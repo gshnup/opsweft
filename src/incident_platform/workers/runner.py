@@ -113,6 +113,10 @@ class DurableWorkerPool:
                     )
                 continue
 
+            heartbeat_task = asyncio.create_task(
+                self._renew_lease_loop(job.job_id, worker_id),
+                name=f"lease-heartbeat-{job.job_id}",
+            )
             await self._update_queue_gauges()
             try:
                 await self.processor.process_job(job)
@@ -138,7 +142,18 @@ class DurableWorkerPool:
                         incident_id=job.incident_id,
                     )
             finally:
+                heartbeat_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await heartbeat_task
                 await self._update_queue_gauges()
+
+    async def _renew_lease_loop(self, job_id: str, worker_id: str) -> None:
+        interval = max(1.0, min(30.0, self.lease_seconds / 3.0))
+        while not self._stop_event.is_set():
+            await asyncio.sleep(interval)
+            await self.store.run_write(
+                self.store.renew_job_lease, job_id, worker_id, self.lease_seconds
+            )
 
     async def _lease_sweeper_loop(self) -> None:
         while not self._stop_event.is_set():

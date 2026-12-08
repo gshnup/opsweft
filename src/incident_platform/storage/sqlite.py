@@ -776,6 +776,22 @@ class SQLiteStore:
                 (JobStatus.COMPLETED.value, now_iso, job_id),
             )
 
+    def renew_job_lease(self, job_id: str, worker_lease_id: str, lease_seconds: int) -> bool:
+        """Extend an active worker lease while a long-running job is still executing."""
+        now = _utc_now()
+        now_iso = _iso(now)
+        lease_exp = _iso(now + timedelta(seconds=lease_seconds))
+        with self.write_transaction() as c:
+            cur = c.execute(
+                """
+                UPDATE job_queue
+                SET lease_expires_at = ?, updated_at = ?
+                WHERE job_id = ? AND status = ? AND worker_lease_id = ?
+                """,
+                (lease_exp, now_iso, job_id, JobStatus.IN_PROGRESS.value, worker_lease_id),
+            )
+            return cur.rowcount == 1
+
     def fail_or_requeue_job(
         self,
         job_id: str,

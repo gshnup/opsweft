@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 .secrets/
+.tools/
 *.pem
 *.key
 kubeconfig

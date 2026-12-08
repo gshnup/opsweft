@@ -64,7 +64,10 @@ def _extract_first_json_object(raw: str) -> dict[str, Any]:
     decoder = json.JSONDecoder()
     for idx, ch in enumerate(cleaned):
         if ch == "{":
-            obj, _ = decoder.raw_decode(cleaned[idx:])
+            try:
+                obj, _ = decoder.raw_decode(cleaned[idx:])
+            except json.JSONDecodeError:
+                continue
             if isinstance(obj, dict):
                 return obj
     raise ValueError("No valid JSON object found in LLM response")
@@ -172,13 +175,18 @@ class OllamaInvestigator:
             "model": self.model,
             "prompt": prompt,
             "stream": False,
+            "format": "json",
             "options": {"temperature": 0.1, "num_predict": 512},
         }
+        timeout = httpx.Timeout(
+            connect=min(10.0, self.timeout_seconds),
+            read=self.timeout_seconds,
+            write=min(30.0, self.timeout_seconds),
+            pool=min(10.0, self.timeout_seconds),
+        )
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout_seconds, transport=self.transport
-            ) as client:
+            async with httpx.AsyncClient(timeout=timeout, transport=self.transport) as client:
                 resp = await client.post(f"{self.base_url}/api/generate", json=req_payload)
                 resp.raise_for_status()
                 raw_text = str(resp.json().get("response", ""))
@@ -186,14 +194,29 @@ class OllamaInvestigator:
             elapsed = time.perf_counter() - t0
             LLM_DURATION_SECONDS.observe(elapsed)
             INVESTIGATIONS_TOTAL.labels(llm_status="LLM_UNAVAILABLE", confidence="low").inc()
-            log_event(logger, "warning", "Ollama unavailable during diagnosis", error=str(exc))
+            is_timeout = isinstance(exc, httpx.TimeoutException)
+            if is_timeout:
+                log_event(
+                    logger,
+                    "warning",
+                    "Ollama inference timed out",
+                    timeout_seconds=self.timeout_seconds,
+                    error=str(exc),
+                )
+                root_cause = (
+                    f"AI investigation timed out after {self.timeout_seconds:.1f}s "
+                    f"({type(exc).__name__}); using deterministic telemetry."
+                )
+            else:
+                log_event(logger, "warning", "Ollama unavailable during diagnosis", error=str(exc))
+                root_cause = (
+                    f"AI investigation unavailable ({type(exc).__name__}); "
+                    "using deterministic telemetry."
+                )
             return DiagnosisOutput(
                 status="LLM_UNAVAILABLE",
                 model_name=self.model,
-                root_cause=(
-                    f"AI investigation unavailable ({type(exc).__name__}); "
-                    "using deterministic telemetry."
-                ),
+                root_cause=root_cause,
                 confidence="low",
                 evidence_grounded=False,
                 confirmed_evidence=[],

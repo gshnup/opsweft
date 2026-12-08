@@ -130,3 +130,32 @@ def test_abandoned_execute_job_never_double_runs_and_backup_works(tmp_path: Path
         backup_store.close()
     finally:
         store.close()
+
+
+def test_job_lease_renewal_only_extends_matching_active_worker(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "lease.db")
+    store.initialize()
+    try:
+        store.ingest_firing_alert(_sample_alert("LeaseHeartbeatTest"), 300)
+        job = store.claim_next_job("worker-a", 15)
+        assert job is not None
+
+        with store.write_transaction() as c:
+            row_before = c.execute(
+                "SELECT lease_expires_at FROM job_queue WHERE job_id = ?", (job.job_id,)
+            ).fetchone()
+        assert row_before is not None
+
+        # Wrong worker lease id cannot renew
+        assert store.renew_job_lease(job.job_id, "worker-b", 300) is False
+        # Matching active worker lease renews cleanly
+        assert store.renew_job_lease(job.job_id, "worker-a", 300) is True
+
+        with store.write_transaction() as c:
+            row_after = c.execute(
+                "SELECT lease_expires_at FROM job_queue WHERE job_id = ?", (job.job_id,)
+            ).fetchone()
+        assert row_after is not None
+        assert str(row_after["lease_expires_at"]) > str(row_before["lease_expires_at"])
+    finally:
+        store.close()

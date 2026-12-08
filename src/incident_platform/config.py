@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     LLM_PROVIDER: Literal["ollama", "mock", "disabled"] = "ollama"
     OLLAMA_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "mistral:7b"
-    OLLAMA_TIMEOUT_SECONDS: float = 60.0
+    OLLAMA_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0.0, le=1800.0)
 
     # Notifications (Slack)
     SLACK_ENABLED: bool = False
@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     # Durable Worker & Job Queue
     WORKER_POLL_INTERVAL_SECONDS: float = 0.25
-    WORKER_LEASE_SECONDS: int = 180
+    WORKER_LEASE_SECONDS: int = Field(default=180, ge=15, le=3600)
     JOB_MAX_ATTEMPTS: int = 3
     INVESTIGATION_CONCURRENCY: int = 2
 

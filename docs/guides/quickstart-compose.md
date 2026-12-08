@@ -15,7 +15,7 @@ This is the **primary local demonstration path**. It requires only Docker Deskto
 | `loki` | `3100` | Stores structured container logs pushed by Grafana Alloy |
 | `alloy` | — | **Grafana Alloy `v1.5.1`** (replaces EOL Promtail); tails Docker container logs and ships to Loki |
 | `grafana` | `3000` | Pre-provisioned `Prometheus` (`uid: Prometheus`), `Loki` (`uid: Loki`), and `Incident Platform Operations` dashboard |
-| `ollama` *(optional)* | `11434` | Enabled via `--profile local-llm` when local Mistral 7B inference is desired |
+| `ollama` *(optional)* | `11434` | Enabled via `--profile local-llm` (loopback-bound `127.0.0.1:11434`) or routed via `COMPOSE_OLLAMA_URL=http://host.docker.internal:11434` to host/WSL2 Ollama |
 
 ## 1. Prepare Local Secrets (Never Commit `.env` or `.secrets/`)
 
@@ -43,6 +43,16 @@ Verify core readiness:
 curl -fsS http://localhost:8000/healthz
 curl -fsS http://localhost:8000/readyz
 ```
+
+### Optional: Connecting Compose to Existing WSL2 Ollama (`mistral:7b`, Zero Re-Download)
+
+On Windows 11 with WSL2 (`Ubuntu-22.04`) running `ollama.service` bound strictly to `127.0.0.1:11434`:
+- WSL2 shuts down idle Linux distributions when no active foreground WSL session is attached, closing Windows `localhostForwarding` on port `11434`.
+- Keep the WSL2 distro active while running live Compose investigations (without exposing Ollama publicly or modifying firewall rules):
+  ```powershell
+  wsl -d Ubuntu-22.04 -- bash -lc "systemctl is-active --quiet ollama && exec sleep infinity"
+  ```
+- With `.env` using `COMPOSE_OLLAMA_URL=http://host.docker.internal:11434` and `OLLAMA_TIMEOUT_SECONDS=300.0` (recommended for CPU-only `mistral:7b` at `~150–240s`), `incident-platform` reaches the existing WSL2 model cleanly over Docker Desktop's `host.docker.internal` loopback relay while returning HTTP `202 Accepted` in `< 5 ms`.
 
 Open:
 - Platform API docs: http://localhost:8000/docs

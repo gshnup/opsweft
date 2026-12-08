@@ -18,8 +18,8 @@
 
 ### 4. Ollama timeout or offline behavior (`LLM_UNAVAILABLE`)
 - **Symptom:** Incident diagnosis shows `status: "LLM_UNAVAILABLE"`, yet deterministic policy and remediation continue normally.
-- **Cause:** Ollama container (`--profile local-llm`) or local `mistral:7b` daemon is disabled/stopped.
-- **Fix:** Start Ollama (`docker compose --profile local-llm ...`) or keep deterministic operation without LLM dependencies; deterministic remediation decisions do not depend on LLM output.
+- **Cause:** Either Ollama is unreachable (for example, WSL2 `Ubuntu-22.04` auto-stopped when idle so `127.0.0.1:11434` stopped listening) or CPU-only `mistral:7b` exceeded `OLLAMA_TIMEOUT_SECONDS` (default `60.0s`, whereas CPU inference typically takes `150–240s`).
+- **Fix:** Ensure WSL2 Ollama stays awake (`wsl -d Ubuntu-22.04 -- bash -lc "systemctl is-active --quiet ollama && exec sleep infinity"`) or enable `--profile local-llm`, and set `OLLAMA_TIMEOUT_SECONDS=300.0` in `.env` when running CPU-only `mistral:7b`. Deterministic remediation decisions continue unaffected when Ollama is unavailable.
 
 ### 5. Grafana dashboard shows "Datasource not found"
 - **Fix:** Ensure `infra/grafana/provisioning/datasources/datasources.yaml` defines `uid: Prometheus` and `uid: Loki`, then restart Grafana cleanly or reload provisioning.

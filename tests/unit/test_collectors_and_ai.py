@@ -192,3 +192,82 @@ async def test_llm_confidence_capped_when_telemetry_empty_and_handles_outage() -
     # Mock investigator works deterministically
     mock_diag = await MockInvestigator().diagnose({"alertname": "X"}, empty_bundle)
     assert mock_diag.confidence == "low"
+
+
+async def test_llm_invalid_output_timeout_and_stray_brace_json_recovery() -> None:
+    prom = PrometheusClient(
+        "http://prom.local",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200, json={"status": "success", "data": {"result": [{"value": [1, "0.4"]}]}}
+            )
+        ),
+    )
+    metrics = {"error_rate": await prom.query_instant("error_rate", "q")}
+    loki_snap = await LokiClient("http://loki.local").collect(None)
+    grounded_bundle = ContextBundler.build(
+        incident_id="inc-grounded",
+        service="paymentservice",
+        instance="paymentservice:8000",
+        profile_name="paymentservice",
+        metrics=metrics,
+        logs=loki_snap,
+    )
+
+    # Unstructured / invalid JSON output -> PARSE_FALLBACK with low confidence
+    bad_ollama = OllamaInvestigator(
+        "http://ollama.local",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200, json={"response": "Sorry, cannot analyze logs right now."}
+            )
+        ),
+    )
+    parse_fb = await bad_ollama.diagnose(
+        {"alertname": "PaymentServiceHighErrorRate"}, grounded_bundle
+    )
+    assert parse_fb.status == "PARSE_FALLBACK"
+    assert parse_fb.confidence == "low"
+    assert parse_fb.evidence_grounded is False
+    assert "llm:invalid_json_output" in parse_fb.unavailable_signals
+
+    # Stray '{not-json}' before valid JSON object still extracts valid diagnosis
+    braced_ollama = OllamaInvestigator(
+        "http://ollama.local",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "response": (
+                        "Prefix {stray brace} followed by "
+                        '{"root_cause": "Error rate 0.40", "confidence": "high", '
+                        '"confirmed_evidence": ["error_rate=0.4"], '
+                        '"inferred_hypothesis": "Timeout"}'
+                    )
+                },
+            )
+        ),
+    )
+    ok_diag = await braced_ollama.diagnose(
+        {"alertname": "PaymentServiceHighErrorRate"}, grounded_bundle
+    )
+    assert ok_diag.status == "OK"
+    assert ok_diag.confidence == "high"
+    assert ok_diag.evidence_grounded is True
+    assert ok_diag.confirmed_evidence == ["error_rate=0.4"]
+
+    # Timeout distinguishes timeout wording while preserving LLM_UNAVAILABLE fallback
+    timeout_ollama = OllamaInvestigator(
+        "http://ollama.local",
+        timeout_seconds=12.0,
+        transport=httpx.MockTransport(
+            lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("timed out"))
+        ),
+    )
+    timed_out = await timeout_ollama.diagnose(
+        {"alertname": "PaymentServiceHighErrorRate"}, grounded_bundle
+    )
+    assert timed_out.status == "LLM_UNAVAILABLE"
+    assert timed_out.confidence == "low"
+    assert "timed out" in timed_out.root_cause.lower()
+    assert "llm:ReadTimeout" in timed_out.unavailable_signals

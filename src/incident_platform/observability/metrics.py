@@ -27,7 +27,7 @@ INVESTIGATIONS_TOTAL = Counter(
 LLM_DURATION_SECONDS = Histogram(
     "incident_llm_duration_seconds",
     "Duration of AI investigation provider calls",
-    buckets=(0.1, 0.5, 1.0, 5.0, 15.0, 30.0, 60.0, 120.0),
+    buckets=(0.1, 0.5, 1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 240.0, 360.0, 600.0),
 )
 REMEDIATION_DECISIONS = Counter(
     "incident_remediation_decisions_total",
