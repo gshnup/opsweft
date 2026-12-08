@@ -1,0 +1,40 @@
+groups:
+  - name: incident-platform-rules
+    rules:
+      - alert: PaymentServiceHighErrorRate
+        expr: |
+          (
+            sum(rate(paymentservice_requests_total{status_code="500"}[1m]))
+            /
+            clamp_min(sum(rate(paymentservice_requests_total[1m])), 0.001)
+          ) > 0.20
+          and sum(rate(paymentservice_requests_total[1m])) > 0.05
+        for: 30s
+        labels:
+          severity: critical
+          service: paymentservice
+        annotations:
+          summary: "PaymentService HTTP 500 error rate exceeded 20%"
+          description: "Error rate over last 1m is {{ $value | humanizePercentage }}."
+
+      - alert: WebHttpProbeFailed
+        expr: probe_success{job="blackbox-http"} == 0
+        for: 20s
+        labels:
+          severity: critical
+          service: linux-host
+          target: mock-web-target
+        annotations:
+          summary: "Blackbox HTTP probe failed for web target"
+          description: "HTTP probe returned non-2xx for {{ $labels.instance }}."
+
+      - alert: HighCPUUsage
+        expr: |
+          (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) * 100 > 90
+        for: 2m
+        labels:
+          severity: warning
+          service: linux-host
+        annotations:
+          summary: "High CPU utilization on {{ $labels.instance }}"
+          description: "Per-instance CPU usage exceeded 90% on {{ $labels.instance }}."

@@ -1,0 +1,12 @@
+# Example remote state backend configuration for team/production Terraform usage.
+# Copy to backend.tf and substitute your encrypted S3 state bucket.
+#
+# terraform {
+#   backend "s3" {
+#     bucket       = "replace-with-your-terraform-state-bucket"
+#     key          = "incident-platform/eks/terraform.tfstate"
+#     region       = "us-east-1"
+#     encrypt      = true
+#     use_lockfile = true
+#   }
+# }

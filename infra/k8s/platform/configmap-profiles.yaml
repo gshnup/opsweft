@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: incident-platform-config
+  namespace: incident-platform
+data:
+  APP_ENV: "development"
+  LOG_LEVEL: "INFO"
+  SQLITE_DB_PATH: "/data/incident_platform.db"
+  METRIC_PROFILES_PATH: "/app/config/metric_profiles.yaml"
+  PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+  LOKI_URL: "http://loki.monitoring.svc.cluster.local:3100"
+  DRY_RUN: "true"
+  AUTO_REMEDIATE: "false"
+  DQN_MODE: "disabled"
+  SLACK_ENABLED: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: incident-platform-profiles
+  namespace: incident-platform
+data:
+  metric_profiles.yaml: |
+    profiles:
+      paymentservice:
+        kind: application
+        promql:
+          error_rate: 'sum(rate(paymentservice_requests_total{status_code=~"5.."}[2m]))'
+          request_rate: 'sum(rate(paymentservice_requests_total[2m]))'
+          p99_latency: 'histogram_quantile(0.99, sum by (le) (rate(paymentservice_request_latency_seconds_bucket[2m])))'
+          target_up: 'min(up{job=~".*paymentservice.*"})'
+        logql: '{service="paymentservice"} |~ "(?i)(error|critical|exception|traceback|500)"'
+        recovery_criteria:
+          max_error_rate: 0.05
+          require_target_up: true
+      linux-host:
+        kind: infrastructure
+        targets:
+          mock-web-target:
+            prom_instance: "mock-web-target:80"
+            probe_target: "http://mock-web-target/"
+            ansible_host: "mock-web-target"
+        promql:
+          target_up: 'min(up{instance="{prom_instance}"})'
+          cpu_utilization: '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle",instance="{prom_instance}"}[2m])))'
+          memory_utilization: '100 * (1 - (avg(node_memory_MemAvailable_bytes{instance="{prom_instance}"}) / avg(node_memory_MemTotal_bytes{instance="{prom_instance}"})))'
+          system_load: 'max(node_load1{instance="{prom_instance}"})'
+          http_probe_success: 'min(probe_success{job="blackbox-http",instance="{probe_target}"})'
+        logql: null
+        recovery_criteria:
+          require_target_up: true
+          require_probe_if_configured: true

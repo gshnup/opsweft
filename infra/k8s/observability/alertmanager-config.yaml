@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: incident-platform-webhook
+  namespace: monitoring
+  labels:
+    alertmanagerConfig: incident-platform
+spec:
+  route:
+    groupBy: ["alertname", "service", "instance"]
+    groupWait: 5s
+    groupInterval: 30s
+    repeatInterval: 5m
+    receiver: incident-platform-webhook
+  receivers:
+    - name: incident-platform-webhook
+      webhookConfigs:
+        - url: "http://incident-platform.incident-platform.svc.cluster.local:8000/api/v1/alerts/webhook"
+          sendResolved: true
+          httpConfig:
+            bearerTokenSecret:
+              name: incident-platform-webhook-secret
+              key: token

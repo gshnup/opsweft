@@ -1,0 +1,31 @@
+# Helm values for prometheus-community/kube-prometheus-stack (Kind local cluster).
+# Grafana admin password must be injected via Helm --set or existing secret; never hardcode in Git.
+prometheus:
+  prometheusSpec:
+    retention: 24h
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    additionalScrapeConfigs:
+      - job_name: paymentservice
+        static_configs:
+          - targets: ["paymentservice.incident-platform.svc.cluster.local:8000"]
+      - job_name: incident-platform
+        static_configs:
+          - targets: ["incident-platform.incident-platform.svc.cluster.local:8000"]
+
+alertmanager:
+  alertmanagerSpec:
+    alertmanagerConfigSelector:
+      matchLabels:
+        alertmanagerConfig: incident-platform
+
+grafana:
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: NodePort
+    nodePort: 30300

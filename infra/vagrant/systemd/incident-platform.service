@@ -1,0 +1,26 @@
+[Unit]
+Description=Unified Incident Intelligence & Automated Remediation Platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=incident
+Group=incident
+WorkingDirectory=/opt/incident-platform
+EnvironmentFile=/etc/incident-platform/env
+ExecStart=/opt/incident-platform/.venv/bin/uvicorn incident_platform.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5s
+
+# Systemd sandboxing & privilege restrictions
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/incident-platform
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

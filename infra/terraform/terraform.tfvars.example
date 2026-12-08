@@ -1,0 +1,9 @@
+aws_region                 = "us-east-1"
+environment                = "staging"
+cluster_name               = "incident-platform-eks"
+enable_public_eks_endpoint = false
+allowed_eks_cidr_blocks    = []
+node_instance_types        = ["t3.small"]
+node_desired_size          = 2
+node_min_size              = 1
+node_max_size              = 3

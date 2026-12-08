@@ -1,0 +1,51 @@
+---
+- name: Bootstrap hardened managed Linux targets for incident remediation
+  hosts: targets
+  become: true
+
+  tasks:
+    - name: Install Prometheus Node Exporter on all managed targets
+      ansible.builtin.apt:
+        name: prometheus-node-exporter
+        state: present
+        update_cache: true
+
+    - name: Install Nginx on web targets
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+      when: "'web' in group_names"
+
+    - name: Ensure dedicated remediator service user exists
+      ansible.builtin.user:
+        name: remediator
+        shell: /bin/bash
+        create_home: true
+        state: present
+
+    - name: Grant least-privilege systemctl restart rules to remediator
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/remediator
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+        content: |
+          remediator ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx
+          remediator ALL=(root) NOPASSWD: /usr/bin/systemctl status nginx
+          remediator ALL=(root) NOPASSWD: /usr/bin/systemctl restart prometheus-node-exporter
+          remediator ALL=(root) NOPASSWD: /usr/bin/systemctl status prometheus-node-exporter
+
+    - name: Disable root SSH login for hardened posture
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "^#?PermitRootLogin"
+        line: "PermitRootLogin no"
+        validate: "sshd -t -f %s"
+      notify: Reload SSH
+
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded

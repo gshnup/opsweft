@@ -1,0 +1,77 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "id": null,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Service Availability (up / Blackbox)",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 6, "w": 8, "x": 0, "y": 0},
+      "targets": [
+        {"expr": "up{job=~\"incident-platform|paymentservice\"}", "legendFormat": "{{job}}"},
+        {"expr": "probe_success{job=\"blackbox-http\"}", "legendFormat": "blackbox:{{instance}}"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Alertmanager Webhooks by Outcome",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 6, "w": 8, "x": 8, "y": 0},
+      "targets": [
+        {"expr": "sum by (outcome) (rate(incident_webhooks_received_total[1m]))", "legendFormat": "{{outcome}}"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Job Queue Depth & Circuit Breaker",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 6, "w": 8, "x": 16, "y": 0},
+      "targets": [
+        {"expr": "incident_job_queue_depth", "legendFormat": "queue:{{status}}"},
+        {"expr": "incident_circuit_breaker_open", "legendFormat": "circuit_breaker_open"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Webhook ACK Latency p95 (s)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 6},
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum by (le) (rate(incident_webhook_ack_latency_seconds_bucket[5m])))", "legendFormat": "p95_ack_s"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Remediation Executions & Verification Outcomes",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 6},
+      "targets": [
+        {"expr": "sum by (adapter, outcome) (incident_remediation_executions_total)", "legendFormat": "{{adapter}}:{{outcome}}"},
+        {"expr": "sum by (outcome) (incident_verification_outcomes_total)", "legendFormat": "verify:{{outcome}}"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "PaymentService Error Rate & Requests",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "gridPos": {"h": 7, "w": 8, "x": 16, "y": 6},
+      "targets": [
+        {"expr": "paymentservice_error_rate", "legendFormat": "error_rate_gauge"},
+        {"expr": "sum by (status_code) (rate(paymentservice_requests_total[1m]))", "legendFormat": "rps:{{status_code}}"}
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "title": "Incident Platform Operations",
+  "uid": "incident-platform-ops",
+  "version": 1
+}

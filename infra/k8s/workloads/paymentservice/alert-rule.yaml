@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: paymentservice-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: paymentservice.rules
+      rules:
+        - alert: PaymentServiceHighErrorRate
+          expr: |
+            (
+              sum(rate(paymentservice_requests_total{status_code="500"}[1m]))
+              /
+              clamp_min(sum(rate(paymentservice_requests_total[1m])), 0.001)
+            ) > 0.20
+            and sum(rate(paymentservice_requests_total[1m])) > 0.05
+          for: 30s
+          labels:
+            severity: critical
+            service: paymentservice
+          annotations:
+            summary: "PaymentService HTTP 500 error rate exceeded 20%"
+            description: "Error rate over last 1m is {{ $value | humanizePercentage }}."
