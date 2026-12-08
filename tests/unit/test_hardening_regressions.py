@@ -296,3 +296,41 @@ def test_p2_03_rate_limiter_evicts_idle_keys() -> None:
     time.sleep(0.08)
     assert limiter.allow("10.99.99.99") is True
     assert len(limiter._buckets) == 1
+
+
+def test_phase7_swept_expired_approval_returns_expired_not_conflict(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "exp.db")
+    store.initialize()
+    try:
+        inc_id, _, _ = store.ingest_firing_alert(_alert("WebHttpProbeFailed", "web"), 300)
+        dec = RemediationDecision(
+            decision_id="dec-exp",
+            incident_id=inc_id,
+            policy_action=ActionType.RESTART_NGINX,
+            execution_mode=ExecutionMode.APPROVAL_REQUIRED,
+            target_host="web",
+            playbook="restart_nginx.yml",
+            reason="RULE_HTTP_PROBE_FAILED",
+            blocked_by_safety=False,
+            requires_approval=True,
+        )
+        store.save_decision(dec)
+        apr_id = store.create_approval(dec, ttl_seconds=-1)
+        expired_inc_ids = store.expire_overdue_approvals()
+        assert inc_id in expired_inc_ids
+
+        code, payload = store.decide_approval(
+            apr_id,
+            "approve",
+            inc_id,
+            dec.decision_id,
+            dec.policy_action.value,
+            "web",
+            "alice",
+            "127.0.0.1",
+            "late approval",
+        )
+        assert code == "expired"
+        assert payload["status"] == "EXPIRED"
+    finally:
+        store.close()

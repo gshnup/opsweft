@@ -1143,6 +1143,8 @@ class SQLiteStore:
                 return "mismatch", {}
 
             current_status = str(row["status"])
+            if current_status == ApprovalStatus.EXPIRED.value:
+                return "expired", {"status": current_status}
             if current_status != ApprovalStatus.PENDING_APPROVAL.value:
                 return "conflict", {"status": current_status}
 

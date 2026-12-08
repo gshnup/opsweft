@@ -19,20 +19,24 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser
 
-RUN if [ "$INSTALL_ANSIBLE" = "true" ]; then \
-        /opt/venv/bin/pip install --no-cache-dir ansible-core 2>/dev/null || true; \
-    fi
-
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
+RUN if [ "$INSTALL_ANSIBLE" = "true" ]; then \
+        /opt/venv/bin/pip install --no-cache-dir "ansible-core>=2.17,<2.19"; \
+    fi
+
 COPY --chown=root:root config ./config
 COPY --chown=root:root ml/models ./ml/models
 COPY --chown=root:root src/incident_platform/remediation/playbooks ./src/incident_platform/remediation/playbooks
 
-RUN mkdir -p /data && chown appuser:appuser /data \
+RUN mkdir -p /data /home/appuser/.ansible/tmp /home/appuser/.ssh \
+    && chown -R appuser:appuser /data /home/appuser/.ansible /home/appuser/.ssh \
+    && chmod 0700 /home/appuser/.ssh \
     && chmod 0444 /app/ml/models/*.pt 2>/dev/null || true
 
 ENV PATH="/opt/venv/bin:$PATH" \
+    HOME="/home/appuser" \
+    ANSIBLE_LOCAL_TEMP="/home/appuser/.ansible/tmp" \
     PYTHONUNBUFFERED=1 \
     SQLITE_DB_PATH="/data/incident_platform.db"
 

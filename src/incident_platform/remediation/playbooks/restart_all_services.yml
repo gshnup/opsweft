@@ -1,16 +1,26 @@
 ---
 - name: "Remediation: Restart web and node exporter services on scoped hosts"
   hosts: targets
-  become: true
+  become: false
 
   tasks:
-    - name: Restart Nginx on web nodes
-      ansible.builtin.systemd:
-        name: nginx
-        state: restarted
+    - name: Restart Nginx on web nodes using scoped sudo
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/systemctl
+          - restart
+          - nginx
+      changed_when: true
       when: "'web' in group_names"
 
-    - name: Restart prometheus-node-exporter service
-      ansible.builtin.systemd:
-        name: prometheus-node-exporter
-        state: restarted
+    - name: Restart prometheus-node-exporter using scoped sudo
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/systemctl
+          - restart
+          - prometheus-node-exporter
+      changed_when: true

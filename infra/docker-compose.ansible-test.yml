@@ -1,0 +1,64 @@
+# Opt-in Compose override for isolated live Ansible remediation verification against
+# a disposable SSH target (`mock-web-target`). Never expose Docker socket or host access.
+# Requires ephemeral test keypair & inventory generated under .secrets/ansible_test/.
+services:
+  incident-platform:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ANSIBLE: "true"
+    environment:
+      DRY_RUN: "false"
+      AUTO_REMEDIATE: "false"
+      ANSIBLE_INVENTORY_PATH: /run/secrets/ansible_inventory.ini
+      ANSIBLE_TIMEOUT_SECONDS: "90"
+      ANSIBLE_PIPELINING: "true"
+      COOLDOWN_SECONDS: "5"
+      MAX_RETRIES_PER_WINDOW: "10"
+      RETRY_WINDOW_SECONDS: "60"
+      CIRCUIT_BREAKER_THRESHOLD: "3"
+      APPROVAL_TTL_SECONDS: "15"
+      VERIFICATION_STABILIZATION_SECONDS: "3"
+      VERIFICATION_POLL_INTERVAL_SECONDS: "5"
+      VERIFICATION_TIMEOUT_SECONDS: "45"
+      VERIFICATION_REQUIRED_CONSECUTIVE_PASSES: "2"
+    volumes:
+      - ../.secrets/ansible_test/id_ed25519:/run/secrets/ansible_ssh_key:ro
+      - ../.secrets/ansible_test/inventory.ini:/run/secrets/ansible_inventory.ini:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        install -d -m 0700 /home/appuser/.ssh
+        install -m 0400 /run/secrets/ansible_ssh_key /home/appuser/.ssh/id_ed25519
+        exec uvicorn incident_platform.main:app --host 0.0.0.0 --port 8000
+
+  mock-web-target:
+    build:
+      context: ./mock-web-ssh
+      dockerfile: Dockerfile
+    image: incident-platform-mock-web-ssh:local
+    volumes:
+      - ../.secrets/ansible_test/id_ed25519.pub:/run/secrets/ansible_ssh_pub:ro
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+      - SYS_CHROOT
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1/', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

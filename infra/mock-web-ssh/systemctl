@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    echo "systemctl-shim: unsupported arguments" >&2
+    exit 1
+fi
+
+ACTION="$1"
+UNIT="$2"
+
+if [ "$UNIT" != "nginx" ] && [ "$UNIT" != "nginx.service" ]; then
+    echo "systemctl-shim: unit '$UNIT' is not allowlisted" >&2
+    exit 1
+fi
+
+is_running() {
+    pgrep -x nginx >/dev/null 2>&1
+}
+
+case "$ACTION" in
+    status)
+        if is_running; then
+            echo "nginx.service - active (running)"
+            exit 0
+        fi
+        echo "nginx.service - inactive (dead)"
+        exit 3
+        ;;
+    restart)
+        /usr/sbin/nginx -t >/dev/null 2>&1
+        if is_running; then
+            /usr/sbin/nginx -s quit >/dev/null 2>&1 || true
+            i=0
+            while is_running && [ "$i" -lt 20 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+            if is_running; then
+                pkill -9 -x nginx >/dev/null 2>&1 || true
+            fi
+        fi
+        /usr/sbin/nginx
+        is_running
+        ;;
+    stop)
+        if is_running; then
+            /usr/sbin/nginx -s stop >/dev/null 2>&1 || pkill -x nginx >/dev/null 2>&1 || true
+        fi
+        ;;
+    *)
+        echo "systemctl-shim: action '$ACTION' is not supported" >&2
+        exit 1
+        ;;
+esac

@@ -1,10 +1,15 @@
 ---
 - name: "Remediation: Restart Node Exporter on scoped host"
   hosts: targets
-  become: true
+  become: false
 
   tasks:
-    - name: Restart prometheus-node-exporter service
-      ansible.builtin.systemd:
-        name: prometheus-node-exporter
-        state: restarted
+    - name: Restart prometheus-node-exporter using scoped sudo
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/systemctl
+          - restart
+          - prometheus-node-exporter
+      changed_when: true
