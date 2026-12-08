@@ -1,0 +1,16 @@
+---
+- name: "Remediation: Restart web and node exporter services on scoped hosts"
+  hosts: targets
+  become: true
+
+  tasks:
+    - name: Restart Nginx on web nodes
+      ansible.builtin.systemd:
+        name: nginx
+        state: restarted
+      when: "'web' in group_names"
+
+    - name: Restart prometheus-node-exporter service
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        state: restarted

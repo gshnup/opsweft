@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from incident_platform.config import Settings
 from incident_platform.main import create_app
+from incident_platform.workers.runner import DefaultNoopJobProcessor
 
 
 def _make_settings(tmp_path: Path, rate_limit: int = 60) -> Settings:
@@ -57,6 +58,7 @@ def test_auth_scope_isolation_and_health_endpoints(tmp_path: Path) -> None:
 
 def test_webhook_durable_202_worker_processing_and_resolution(tmp_path: Path) -> None:
     app = create_app(_make_settings(tmp_path))
+    app.state.custom_processor = DefaultNoopJobProcessor(app.state.store)
     wh_headers = {"Authorization": "Bearer wh-secret-token"}
     op_headers = {"Authorization": "Bearer op-secret-token"}
 

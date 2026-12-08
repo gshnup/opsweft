@@ -58,7 +58,7 @@ ignore = ["S101", "B008"]
 "tests/**/*.py" = ["S105", "S106", "S108", "S603", "S607"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.13"
 mypy_path = "src"
 strict = false
 warn_return_any = true

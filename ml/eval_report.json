@@ -1,0 +1,27 @@
+{
+  "seed": 42,
+  "episodes": 120,
+  "total_steps": 24000,
+  "final_epsilon": 0.03,
+  "train_first_20_mean_reward": 1150.75,
+  "train_last_20_mean_reward": 7468.5,
+  "model_path": "ml\\models\\aiops_dqn_v2.pt",
+  "model_sha256": "57acd78301f4f988c279c46103e16b8053741637c0ca2dc1a28fa0fa82e2ed64",
+  "dqn_greedy_eval": {
+    "episodes": 100.0,
+    "mean_episode_reward": 7849.45,
+    "std_episode_reward": 418.499,
+    "appropriate_action_rate": 0.9978,
+    "incident_recovery_rate": 0.8978,
+    "false_restart_rate": 0.0003
+  },
+  "deterministic_baseline_eval": {
+    "episodes": 100.0,
+    "mean_episode_reward": 7862.95,
+    "std_episode_reward": 388.151,
+    "appropriate_action_rate": 1.0,
+    "incident_recovery_rate": 0.9033,
+    "false_restart_rate": 0.0
+  },
+  "dqn_beats_deterministic_baseline": false
+}

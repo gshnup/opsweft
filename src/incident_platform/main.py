@@ -14,8 +14,8 @@ from incident_platform.ingestion.rate_limiter import SlidingWindowRateLimiter
 from incident_platform.ingestion.routes import build_router
 from incident_platform.observability.logging import configure_logging, log_event
 from incident_platform.storage.sqlite import SQLiteStore
+from incident_platform.workers.orchestrator import IncidentOrchestrator
 from incident_platform.workers.runner import (
-    DefaultNoopJobProcessor,
     DurableWorkerPool,
     JobProcessor,
 )
@@ -23,7 +23,7 @@ from incident_platform.workers.runner import (
 
 def create_app(
     settings: Settings | None = None,
-    processor_factory: type[JobProcessor] | None = None,
+    orchestrator_override: JobProcessor | None = None,
 ) -> FastAPI:
     """Create configured FastAPI application instance."""
     cfg = settings or get_settings()
@@ -40,10 +40,10 @@ def create_app(
         store.initialize()
         if hasattr(app.state, "custom_processor") and app.state.custom_processor is not None:
             processor: JobProcessor = app.state.custom_processor
-        elif processor_factory is not None:
-            processor = processor_factory(store)  # type: ignore[call-arg]
+        elif orchestrator_override is not None:
+            processor = orchestrator_override
         else:
-            processor = DefaultNoopJobProcessor(store)
+            processor = IncidentOrchestrator(settings=cfg, store=store)
 
         worker_pool = DurableWorkerPool(
             store=store,
