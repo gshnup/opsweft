@@ -1,0 +1,44 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+.secrets/
+*.pem
+*.key
+kubeconfig
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Runtime SQLite & local volumes
+data/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+
+# Terraform & Vagrant local state
+**/.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+*.tfvars
+!*.tfvars.example
+.vagrant/
+
+# Ansible & OS artifacts
+*.retry
+*.log
+.DS_Store
+Thumbs.db
