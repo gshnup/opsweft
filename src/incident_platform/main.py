@@ -1,0 +1,87 @@
+"""FastAPI application factory and lifespan manager."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from incident_platform import __version__
+from incident_platform.config import Settings, get_settings
+from incident_platform.correlation.service import CorrelationService
+from incident_platform.ingestion.rate_limiter import SlidingWindowRateLimiter
+from incident_platform.ingestion.routes import build_router
+from incident_platform.observability.logging import configure_logging, log_event
+from incident_platform.storage.sqlite import SQLiteStore
+from incident_platform.workers.runner import (
+    DefaultNoopJobProcessor,
+    DurableWorkerPool,
+    JobProcessor,
+)
+
+
+def create_app(
+    settings: Settings | None = None,
+    processor_factory: type[JobProcessor] | None = None,
+) -> FastAPI:
+    """Create configured FastAPI application instance."""
+    cfg = settings or get_settings()
+    app_logger = configure_logging(cfg.LOG_LEVEL)
+
+    store = SQLiteStore(cfg.SQLITE_DB_PATH, max_attempts=cfg.JOB_MAX_ATTEMPTS)
+    correlator = CorrelationService(store, cfg.CORRELATION_WINDOW_SECONDS)
+    rate_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.RATE_LIMIT_PER_MINUTE, window_seconds=60.0
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        store.initialize()
+        if hasattr(app.state, "custom_processor") and app.state.custom_processor is not None:
+            processor: JobProcessor = app.state.custom_processor
+        elif processor_factory is not None:
+            processor = processor_factory(store)  # type: ignore[call-arg]
+        else:
+            processor = DefaultNoopJobProcessor(store)
+
+        worker_pool = DurableWorkerPool(
+            store=store,
+            processor=processor,
+            concurrency=cfg.INVESTIGATION_CONCURRENCY,
+            poll_interval_seconds=cfg.WORKER_POLL_INTERVAL_SECONDS,
+            lease_seconds=cfg.WORKER_LEASE_SECONDS,
+        )
+        app.state.worker_pool = worker_pool
+        await worker_pool.start()
+        log_event(
+            app_logger,
+            "info",
+            "Incident platform started",
+            env=cfg.APP_ENV,
+            dry_run=cfg.DRY_RUN,
+            slack_live=cfg.live_slack_active,
+            dqn_mode=cfg.DQN_MODE,
+        )
+        try:
+            yield
+        finally:
+            await worker_pool.stop()
+            store.close()
+            log_event(app_logger, "info", "Incident platform stopped cleanly")
+
+    app = FastAPI(
+        title="Unified Incident Intelligence & Automated Remediation Platform",
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+    app.state.store = store
+    app.state.correlator = correlator
+    app.state.rate_limiter = rate_limiter
+    app.state.custom_processor = None
+    app.include_router(build_router())
+    return app
+
+
+app = create_app()
