@@ -133,7 +133,7 @@ def build_router() -> APIRouter:
         except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
             WEBHOOKS_RECEIVED.labels(outcome="rejected").inc()
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid Alertmanager payload: {exc}",
             ) from exc
 
@@ -229,7 +229,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Approval not found")
         if code == "mismatch":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Approval binding mismatch against incident, decision, action, or target",
             )
         if code == "expired":

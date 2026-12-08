@@ -280,19 +280,17 @@ class SQLiteStore:
         async with self._async_write_lock:
             return await asyncio.to_thread(fn, *args, **kwargs)
 
-    def _append_audit_locked(
-        self,
-        c: sqlite3.Connection,
+    @staticmethod
+    def _compute_audit_hash(
         incident_id: str | None,
         event_type: str,
         actor: str,
         from_state: str | None,
         to_state: str | None,
         details: dict[str, Any],
-    ) -> None:
-        row = c.execute("SELECT event_hash FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
-        prev_hash = row["event_hash"] if row else ("0" * 64)
-        created_at = _iso(_utc_now())
+        created_at: str,
+        prev_hash: str,
+    ) -> str:
         canonical = json.dumps(
             {
                 "incident_id": incident_id,
@@ -306,7 +304,31 @@ class SQLiteStore:
             },
             sort_keys=True,
         )
-        event_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _append_audit_locked(
+        self,
+        c: sqlite3.Connection,
+        incident_id: str | None,
+        event_type: str,
+        actor: str,
+        from_state: str | None,
+        to_state: str | None,
+        details: dict[str, Any],
+    ) -> None:
+        row = c.execute("SELECT event_hash FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
+        prev_hash = row["event_hash"] if row else ("0" * 64)
+        created_at = _iso(_utc_now())
+        event_hash = self._compute_audit_hash(
+            incident_id,
+            event_type,
+            actor,
+            from_state,
+            to_state,
+            details,
+            created_at,
+            prev_hash,
+        )
         c.execute(
             """
             INSERT INTO audit_events(
@@ -1532,3 +1554,33 @@ class SQLiteStore:
             )
             c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         return {"deleted_incidents": cur_inc.rowcount, "deleted_orphan_audits": cur_aud.rowcount}
+
+    def verify_audit_chain(self) -> bool:
+        """Verify prev_event_hash linkage and SHA-256 digests across audit_events."""
+        rows = self.conn.execute(
+            """
+            SELECT incident_id, event_type, actor, from_state, to_state,
+                   prev_event_hash, event_hash, details_json, created_at
+            FROM audit_events
+            ORDER BY id ASC
+            """
+        ).fetchall()
+        expected_prev = "0" * 64
+        for row in rows:
+            if str(row["prev_event_hash"]) != expected_prev:
+                return False
+            details = json.loads(str(row["details_json"]))
+            computed = self._compute_audit_hash(
+                row["incident_id"],
+                str(row["event_type"]),
+                str(row["actor"]),
+                row["from_state"],
+                row["to_state"],
+                details,
+                str(row["created_at"]),
+                expected_prev,
+            )
+            if computed != str(row["event_hash"]):
+                return False
+            expected_prev = str(row["event_hash"])
+        return True

@@ -1,0 +1,130 @@
+name: CI Verification Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-typecheck:
+    name: Lint, Format & Static Typing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu ".[ml]"
+
+      - name: Check formatting with ruff
+        run: ruff format --check src tests ml workloads
+
+      - name: Run ruff linter
+        run: ruff check src tests ml workloads
+
+      - name: Run mypy type checks
+        run: mypy src ml
+
+  test-and-coverage:
+    name: Unit, Integration, ML Safety & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu ".[ml]"
+
+      - name: Run pytest with coverage gate
+        run: |
+          pytest --cov=incident_platform --cov-report=term-missing --cov-fail-under=80
+
+      - name: Run pip-audit on installed packages
+        run: pip-audit --skip-editable
+
+  infra-and-security-validation:
+    name: YAML, Prometheus, Compose, Terraform & Container Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Lint YAML manifests
+        run: |
+          pip install yamllint==1.35.1
+          yamllint -c .yamllint.yml config infra src/incident_platform/remediation/playbooks .github/workflows
+
+      - name: Validate Docker Compose schema
+        run: |
+          docker compose --env-file .env.example -f infra/docker-compose.yml config -q
+
+      - name: Validate Prometheus config and alert rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.0.1 check rules /etc/prometheus/alert.rules.yml
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Format and validate Terraform manifests
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build application Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: incident-platform:ci
+
+      - name: Build paymentservice Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: workloads/paymentservice
+          file: workloads/paymentservice/Dockerfile
+          push: false
+          load: true
+          tags: paymentservice:ci
