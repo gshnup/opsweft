@@ -82,6 +82,19 @@ jobs:
           pip install yamllint==1.35.1
           yamllint -c .yamllint.yml config infra src/incident_platform/remediation/playbooks .github/workflows
 
+      - name: Lint Helm chart and render templates
+        uses: azure/setup-helm@v4
+        with:
+          version: "v3.20.2"
+
+      - name: Validate Helm chart
+        run: |
+          helm lint infra/k8s/charts/incident-platform
+          helm lint infra/k8s/charts/incident-platform \
+            -f infra/k8s/charts/incident-platform/values-kind.yaml
+          helm template incident-platform infra/k8s/charts/incident-platform \
+            -f infra/k8s/charts/incident-platform/values-kind.yaml > /dev/null
+
       - name: Validate Docker Compose schema
         run: |
           docker compose --env-file .env.example -f infra/docker-compose.yml config -q
@@ -94,6 +107,12 @@ jobs:
           docker run --rm --entrypoint promtool \
             -v "$PWD/infra/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v3.0.1 check rules /etc/prometheus/alert.rules.yml
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/vagrant/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/vagrant/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.0.1 check rules /etc/prometheus/alert.rules.yml
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -101,12 +120,26 @@ jobs:
           terraform_version: "1.9.8"
           terraform_wrapper: false
 
-      - name: Format and validate Terraform manifests
+      - name: Format, validate, and test Terraform manifests
         working-directory: infra/terraform
         run: |
           terraform fmt -check -recursive
           terraform init -backend=false
           terraform validate
+          terraform test -no-color
+
+      - name: Run static security scan on Terraform manifests
+        run: |
+          docker run --rm -v "$PWD/infra/terraform:/workspace:ro" \
+            ghcr.io/aquasecurity/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 /workspace
+
+      - name: Check repository for accidentally committed webhook secrets
+        run: |
+          if git grep -nE "https://hooks\.slack\.com/services/T[0-9A-Za-z]+/B[0-9A-Za-z]+/[A-Za-z0-9]{16,}" \
+            -- . ":!tests/*" ":!docs/audit/*"; then
+            echo "ERROR: Potential Slack webhook URL found outside synthetic tests"
+            exit 1
+          fi
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3

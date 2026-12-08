@@ -31,10 +31,10 @@ flowchart LR
 | `config/` | Configurable `metric_profiles.yaml` for application (`paymentservice`) and infrastructure (`linux-host`) PromQL/LogQL profiles |
 | `workloads/paymentservice/` | Fault-injectable HTTP microservice (`/health`, `/metrics`, `/pay`, `/crash`) |
 | `ml/` | Leakage-free Gymnasium `AIOpsEnv`, seeded DQN training script (`train_dqn.py`), `weights_only=True` artifact (`aiops_dqn_v2.pt`), and `eval_report.json` |
-| `infra/docker-compose.yml` | Local end-to-end observability & platform demonstration stack |
-| `infra/k8s/` | Hardened Kind/Kubernetes manifests and Helm values (Prometheus, Loki, Grafana Alloy) |
-| `infra/terraform/` | Hardened optional AWS EKS reference infrastructure (private nodes, KMS secret encryption, restricted API CIDR) |
-| `infra/vagrant/` | Optional 3-VM Linux topology (`control`, `web`, `data`) with least-privilege `remediator` sudoers and systemd sandboxing |
+| `infra/docker-compose.yml` | Local end-to-end observability & platform demonstration stack (Prometheus, Blackbox, Alertmanager, Alloy, Loki, Grafana, host/WSL2 Ollama relay) |
+| `infra/k8s/` | Hardened Kind/Kubernetes manifests, Helm chart (`infra/k8s/charts/incident-platform/`), and observability Helm values (Prometheus, Loki, Grafana Alloy) |
+| `infra/terraform/` | Hardened optional AWS EKS reference infrastructure (private nodes, KMS secret encryption, VPC Flow Logs, restricted API CIDR) with offline `mock_provider` `terraform test` suite |
+| `infra/vagrant/` | Optional 3-VM Linux topology (`control`, `web`, `data`) with least-privilege `remediator` sudoers, isolated inventory allowlist, and systemd sandboxing |
 | `tests/` | Unit, security, ML safety, infra validation, and full E2E integration suites |
 
 ## Quickstart Options
