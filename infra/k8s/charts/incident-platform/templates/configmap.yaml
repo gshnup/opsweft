@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "incident-platform.fullname" . }}-config
+  namespace: {{ include "incident-platform.namespace" . }}
+  labels:
+    {{- include "incident-platform.labels" . | nindent 4 }}
+data:
+  {{- range $key, $val := .Values.env }}
+  {{ $key }}: {{ $val | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "incident-platform.fullname" . }}-profiles
+  namespace: {{ include "incident-platform.namespace" . }}
+  labels:
+    {{- include "incident-platform.labels" . | nindent 4 }}
+data:
+  metric_profiles.yaml: |
+{{ toYaml .Values.metricProfiles | indent 4 }}

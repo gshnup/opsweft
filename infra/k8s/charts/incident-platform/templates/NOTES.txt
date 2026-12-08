@@ -1,0 +1,12 @@
+Unified Incident Platform deployed in namespace {{ include "incident-platform.namespace" . }}.
+
+1. Check pod readiness:
+   kubectl -n {{ include "incident-platform.namespace" . }} get pods
+
+2. Verify API health:
+   {{- if eq .Values.service.type "NodePort" }}
+   curl -fsS http://127.0.0.1:8000/readyz
+   {{- else }}
+   kubectl -n {{ include "incident-platform.namespace" . }} port-forward svc/{{ include "incident-platform.fullname" . }} 8000:{{ .Values.service.port }}
+   curl -fsS http://127.0.0.1:8000/readyz
+   {{- end }}

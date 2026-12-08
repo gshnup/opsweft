@@ -22,6 +22,21 @@ singleBinary:
   persistence:
     size: 2Gi
 
+gateway:
+  enabled: false
+
+chunksCache:
+  enabled: false
+
+resultsCache:
+  enabled: false
+
+lokiCanary:
+  enabled: false
+
+test:
+  enabled: false
+
 read:
   replicas: 0
 write:

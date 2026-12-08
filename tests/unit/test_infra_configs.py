@@ -13,9 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def test_all_yaml_files_parse_cleanly() -> None:
     playbooks_dir = REPO_ROOT / "src" / "incident_platform" / "remediation" / "playbooks"
+    infra_yaml = [p for p in (REPO_ROOT / "infra").rglob("*.y*ml") if "templates" not in p.parts]
     yaml_files = (
         list((REPO_ROOT / "config").rglob("*.y*ml"))
-        + list((REPO_ROOT / "infra").rglob("*.y*ml"))
+        + infra_yaml
         + list(playbooks_dir.rglob("*.y*ml"))
     )
     assert len(yaml_files) >= 18

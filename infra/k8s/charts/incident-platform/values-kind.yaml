@@ -1,0 +1,48 @@
+# Local Kind cluster overrides (used with infra/k8s/kind-config.yaml).
+# Secrets must still be created locally or passed via --set at deploy time; never commit secrets.
+image:
+  repository: incident-platform
+  tag: "kind-local"
+  pullPolicy: IfNotPresent
+
+service:
+  type: NodePort
+  port: 8000
+  nodePort: 30080
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    cpu: 400m
+    memory: 384Mi
+
+env:
+  PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+  LOKI_URL: "http://loki.monitoring.svc.cluster.local:3100"
+  LLM_PROVIDER: "mock"
+  DRY_RUN: "true"
+  AUTO_REMEDIATE: "false"
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  allowAnyIngressToAppPort: true
+
+prometheus:
+  scrapeAnnotations: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 10s
+    scrapeTimeout: 5s
+    additionalLabels:
+      release: kube-prometheus-stack
+
+paymentservice:
+  enabled: true
+  image:
+    repository: paymentservice
+    tag: "kind-local"
+    pullPolicy: IfNotPresent

@@ -1,0 +1,163 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/example/incident-platform
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+namespace:
+  create: false
+  name: incident-platform
+  podSecurityStandard: restricted
+
+serviceAccount:
+  create: false
+  name: default
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8000
+  nodePort: 30080
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 3
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  accessMode: ReadWriteOnce
+  size: 1Gi
+  storageClassName: ""
+
+env:
+  APP_ENV: "development"
+  LOG_LEVEL: "INFO"
+  SQLITE_DB_PATH: "/data/incident_platform.db"
+  METRIC_PROFILES_PATH: "/app/config/metric_profiles.yaml"
+  PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+  LOKI_URL: "http://loki.monitoring.svc.cluster.local:3100"
+  LLM_PROVIDER: "ollama"
+  OLLAMA_URL: "http://localhost:11434"
+  OLLAMA_MODEL: "mistral:7b"
+  OLLAMA_TIMEOUT_SECONDS: "60.0"
+  ANSIBLE_INVENTORY_PATH: "/app/config/compose_inventory.ini"
+  DRY_RUN: "true"
+  AUTO_REMEDIATE: "false"
+  DQN_MODE: "disabled"
+  SLACK_ENABLED: "false"
+
+extraEnv: []
+
+secrets:
+  existingSecret: "incident-platform-secrets"
+  create: false
+  webhookAuthToken: ""
+  operatorTokensJson: "{}"
+  slackWebhookUrl: ""
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  prometheusPort: 9090
+  lokiPort: 3100
+  allowSameNamespaceIngress: true
+  allowAnyIngressToAppPort: false
+  extraEgress: []
+
+prometheus:
+  scrapeAnnotations: true
+  serviceMonitor:
+    enabled: false
+    namespace: ""
+    interval: 15s
+    scrapeTimeout: 5s
+    additionalLabels:
+      release: kube-prometheus-stack
+  alertmanagerWebhookSecret:
+    create: false
+    name: incident-platform-webhook-secret
+    namespace: monitoring
+
+metricProfiles:
+  profiles:
+    paymentservice:
+      kind: application
+      promql:
+        error_rate: 'sum(rate(paymentservice_requests_total{status_code=~"5.."}[2m]))'
+        request_rate: 'sum(rate(paymentservice_requests_total[2m]))'
+        p99_latency: 'histogram_quantile(0.99, sum by (le) (rate(paymentservice_request_latency_seconds_bucket[2m])))'
+        target_up: 'min(up{job=~".*paymentservice.*"})'
+      logql: '{service="paymentservice"} |~ "(?i)(error|critical|exception|traceback|500)"'
+      recovery_criteria:
+        max_error_rate: 0.05
+        require_target_up: true
+    linux-host:
+      kind: infrastructure
+      targets:
+        mock-web-target:
+          prom_instance: "mock-web-target:80"
+          probe_target: "http://mock-web-target/"
+          ansible_host: "mock-web-target"
+          promql:
+            target_up: 'min(up{job="blackbox-http"})'
+            http_probe_success: 'min(probe_success{job="blackbox-http",instance="{probe_target}"})'
+      promql:
+        target_up: 'min(up{instance="{prom_instance}"})'
+        cpu_utilization: '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle",instance="{prom_instance}"}[2m])))'
+        memory_utilization: '100 * (1 - (avg(node_memory_MemAvailable_bytes{instance="{prom_instance}"}) / avg(node_memory_MemTotal_bytes{instance="{prom_instance}"})))'
+        system_load: 'max(node_load1{instance="{prom_instance}"})'
+        http_probe_success: 'min(probe_success{job="blackbox-http",instance="{probe_target}"})'
+      logql: null
+      recovery_criteria:
+        require_target_up: true
+        require_probe_if_configured: true
+
+paymentservice:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/example/paymentservice
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi

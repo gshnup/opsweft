@@ -6,16 +6,25 @@ None of these targets are required for standard local evaluation or CI testing. 
 
 Requires `docker`, `kind`, `kubectl`, and `helm`.
 
-- Cluster topology: `infra/k8s/kind-config.yaml` (`kindest/node:v1.31.2`, exposing NodePorts `8000`, `9090`, `3000`).
-- Platform manifests (`infra/k8s/platform/`):
+- Cluster topology: `infra/k8s/kind-config.yaml` (`kindest/node:v1.31.2`, exposing NodePorts `8000` (`30080`), `9090` (`30090`), `3000` (`30300`)).
+- Helm chart: `infra/k8s/charts/incident-platform/` (`Chart.yaml`, `values.yaml`, `values-kind.yaml`) templating Namespace/ConfigMap/Profiles/PVC/Deployment (`Recreate` over RWO PVC)/Service/NetworkPolicy/ServiceMonitor/optional `paymentservice` workload:
+  ```bash
+  kind create cluster --config infra/k8s/kind-config.yaml --kubeconfig ./kubeconfig --wait 120s
+  docker build -t incident-platform:kind-local .
+  docker build -t paymentservice:kind-local workloads/paymentservice
+  kind load docker-image incident-platform:kind-local --name incident-platform
+  kind load docker-image paymentservice:kind-local --name incident-platform
+  helm upgrade --install incident-platform infra/k8s/charts/incident-platform -n incident-platform -f infra/k8s/charts/incident-platform/values-kind.yaml --kubeconfig ./kubeconfig --wait
+  ```
+- Platform raw reference manifests (`infra/k8s/platform/`):
   - `namespace.yaml`: Restricted Pod Security Standard enforcement.
   - `pvc.yaml` + `deployment.yaml`: Uses single-replica `strategy: Recreate` over `ReadWriteOnce` PVC because SQLite WAL requires single-writer filesystem ownership.
   - `networkpolicy.yaml`: Restricts ingress on port `8000` to `monitoring` namespace and egress to DNS + Prometheus (`9090`) + Loki (`3100`).
   - `secret.example.yaml`: Template only — populate via local secret creation, never commit populated secrets.
 - Observability Helm values (`infra/k8s/observability/`):
-  - `prometheus-values.yaml`: `kube-prometheus-stack` with external `grafana-admin-credentials` secret reference.
-  - `loki-values.yaml`: `SingleBinary` filesystem Loki chart values.
-  - `alloy-values.yaml`: **`grafana/alloy` Kubernetes pod log collector** replacing EOL Promtail.
+  - `prometheus-values.yaml`: `kube-prometheus-stack` (`NodePort 30090` for Prometheus, `30300` for Grafana with external `grafana-admin-credentials` secret reference, `alertmanagerConfigMatcherStrategy: None`).
+  - `loki-values.yaml`: `SingleBinary` filesystem Loki chart values (`chunksCache`/`resultsCache`/`gateway`/`lokiCanary`/`test` disabled for lightweight local kind runs).
+  - `alloy-values.yaml`: **`grafana/alloy` Kubernetes pod log collector** replacing EOL Promtail (`loki.source.kubernetes` relabeling pod label `app` -> `service`).
   - `alertmanager-config.yaml`: `AlertmanagerConfig` CRD referencing `incident-platform-webhook-secret`.
 
 ## 2. Multi-VM Linux SSH Remediation (`infra/vagrant/`)

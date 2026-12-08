@@ -1,6 +1,9 @@
 # Helm values for prometheus-community/kube-prometheus-stack (Kind local cluster).
 # Grafana admin password must be injected via Helm --set or existing secret; never hardcode in Git.
 prometheus:
+  service:
+    type: NodePort
+    nodePort: 30090
   prometheusSpec:
     retention: 24h
     scrapeInterval: 10s
@@ -20,6 +23,8 @@ alertmanager:
     alertmanagerConfigSelector:
       matchLabels:
         alertmanagerConfig: incident-platform
+    alertmanagerConfigMatcherStrategy:
+      type: None
 
 grafana:
   admin:
