@@ -65,3 +65,9 @@ variable "node_max_size" {
   type    = number
   default = 3
 }
+
+variable "cluster_log_retention_days" {
+  type        = number
+  description = "CloudWatch log retention in days for EKS control-plane audit logs."
+  default     = 30
+}

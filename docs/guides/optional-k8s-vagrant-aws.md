@@ -37,10 +37,24 @@ Requires `vagrant` and `virtualbox`.
 
 ## 3. Optional AWS EKS Hardened Infrastructure (`infra/terraform/`)
 
-Requires `terraform >= 1.7` and explicit AWS credentials (paid cloud resources apply if provisioned).
+Requires `terraform >= 1.7` and explicit AWS credentials (paid cloud resources apply if provisioned; **never** apply without budget approval).
 
-- `main.tf` & `variables.tf` harden the baseline network/cluster posture:
-  - Worker nodes reside strictly inside private subnets (`map_public_ip_on_launch = false`) behind NAT.
-  - Kubernetes Secrets use KMS envelope encryption (`aws_kms_key.eks_secrets`) with key rotation enabled.
-  - `enable_public_eks_endpoint` defaults to `false`; enabling it triggers validation forbidding `0.0.0.0/0` in `allowed_eks_cidr_blocks`.
-- See `backend.tf.example` and `terraform.tfvars.example` before initializing state. Always run `terraform destroy` when cloud experiments finish.
+- `main.tf`, `variables.tf`, & `outputs.tf` harden the baseline network/cluster posture (`hashicorp/aws ~> 5.75`):
+  - **Private Worker Networking:** Worker nodes reside strictly inside private subnets (`map_public_ip_on_launch = false`) behind a single NAT Gateway (`aws_nat_gateway.single`) with VPC Flow Logs (`aws_flow_log.main`) exported to a KMS-encrypted CloudWatch Log Group.
+  - **Security Groups & API Endpoint:** `aws_security_group.eks_control_plane` restricts HTTPS (`443`) to `var.vpc_cidr`; `enable_public_eks_endpoint` defaults to `false`, and variable validation prohibits `0.0.0.0/0` in `allowed_eks_cidr_blocks`.
+  - **Encryption & Audit Logging:** Kubernetes Secrets use KMS envelope encryption (`aws_kms_key.eks_secrets`) with key rotation enabled; EKS enables all control-plane log streams (`api`, `audit`, `authenticator`, `controllerManager`, `scheduler`) with 30-day KMS-encrypted retention.
+- **Offline Mock-Provider Validation (`tests/eks_hardening.tftest.hcl`):**
+  ```bash
+  cd infra/terraform
+  terraform fmt -check -recursive
+  terraform init -backend=false
+  terraform validate
+  terraform test
+  ```
+- **Estimated Baseline AWS Monthly Cost (`us-east-1`, if applied):**
+  - EKS Control Plane: `~$73/mo` (`$0.10/hr`)
+  - Single NAT Gateway (dev/staging cost-conscious vs 2-AZ HA): `~$32/mo` + data transfer (`$0.045/GB`; add S3/ECR Gateway/Interface VPC endpoints for high-volume pulls)
+  - `2x t3.small` worker nodes (`desired=2`): `~$30/mo`
+  - KMS CMK + CloudWatch/Flow Logs storage: `~$1–5/mo`
+  - **Estimated non-production total:** `~$136–140/mo` while running.
+- See `backend.tf.example` (S3 encrypted state + native lockfile) and `terraform.tfvars.example` before initializing remote state. Always run `terraform destroy` when cloud experiments finish.
