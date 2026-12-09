@@ -29,7 +29,7 @@ Requires `docker`, `kind`, `kubectl`, and `helm`.
 
 ## 2. Multi-VM Linux SSH Remediation (`infra/vagrant/`)
 
-Requires Windows `vagrant` (`.msi` requiring Admin installation) and `virtualbox` (`VBoxManage`).
+Requires Windows `vagrant` (`.msi` requiring Admin installation) and `virtualbox` (`VBoxManage`). On Ubuntu 22.04 WSL2 with systemd active, `/proc/sys/fs/binfmt_misc/WSLInterop` is absent (`Exec format error` launching `VBoxManage.exe` from Vagrant Ruby).
 
 - Defines 3 isolated Ubuntu 22.04 VMs (`control`: `192.168.56.10`, `web`: `192.168.56.11`, `data`: `192.168.56.12`).
 - `infra/vagrant/Vagrantfile` disables `/vagrant` synced folders on `web`/`data`, mounts the repository at `/opt/incident-platform` on `control`, generates an ephemeral gitignored SSH keypair in `.vagrant/remediator_ssh/`, distributes `authorized_keys` to `web`/`data`, pins `known_hosts`, and runs `ansible-playbook -i provision_inventory.ini setup.yml`.

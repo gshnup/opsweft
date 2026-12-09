@@ -1,4 +1,6 @@
-# Backup, Recovery & Circuit Breaker Runbook
+# OpsWeft Backup, Recovery & Circuit Breaker Runbook
+
+*(See [docs/operations/runbook.md](../operations/runbook.md) for the consolidated operational command reference.)*
 
 ## 1. Consistent Online SQLite Backup
 

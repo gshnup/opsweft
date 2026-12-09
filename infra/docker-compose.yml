@@ -1,3 +1,4 @@
+# OpsWeft — Incident Intelligence & Verified Remediation Platform (Local Docker Compose Stack)
 services:
   incident-platform:
     build:
@@ -5,6 +6,9 @@ services:
       dockerfile: Dockerfile
     container_name: incident-platform
     restart: unless-stopped
+    labels:
+      com.opsweft.product: "OpsWeft"
+      com.opsweft.component: "control-plane"
     env_file:
       - ../.env
     environment:

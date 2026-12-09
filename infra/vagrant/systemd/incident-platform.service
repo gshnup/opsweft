@@ -1,5 +1,5 @@
 [Unit]
-Description=Unified Incident Intelligence & Automated Remediation Platform
+Description=OpsWeft — Incident Intelligence & Verified Remediation Platform
 After=network-online.target prometheus.service
 Wants=network-online.target
 

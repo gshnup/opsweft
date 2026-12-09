@@ -1597,6 +1597,68 @@ class SQLiteStore:
             counts[str(r["status"])] = int(r["cnt"])
         return counts
 
+    def get_incident_status_counts(self) -> dict[str, int]:
+        counts = {s.value: 0 for s in IncidentStatus}
+        with self._write_lock:
+            rows = self.conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM incidents GROUP BY status"
+            ).fetchall()
+        for r in rows:
+            counts[str(r["status"])] = int(r["cnt"])
+        return counts
+
+    def list_approvals(
+        self,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        now = _utc_now()
+        base_sql = """
+            SELECT
+                a.approval_id,
+                a.decision_id,
+                a.incident_id,
+                a.status,
+                a.requested_action,
+                a.target_host,
+                a.expires_at,
+                a.decided_by_principal,
+                a.comment,
+                a.decided_at,
+                a.created_at,
+                i.alertname,
+                i.service,
+                i.instance,
+                i.severity,
+                i.status AS incident_status,
+                d.reason AS decision_reason,
+                d.execution_mode,
+                d.blocked_by_safety,
+                d.playbook
+            FROM approvals a
+            LEFT JOIN incidents i ON a.incident_id = i.incident_id
+            LEFT JOIN remediation_decisions d ON a.decision_id = d.decision_id
+        """
+        with self._write_lock:
+            if status:
+                rows = self.conn.execute(
+                    base_sql + " WHERE a.status = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?",
+                    (status, limit, offset),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    base_sql + " ORDER BY a.created_at DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
+                ).fetchall()
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["blocked_by_safety"] = bool(item.get("blocked_by_safety"))
+            item["is_expired"] = _parse_iso(str(item["expires_at"])) <= now
+            results.append(item)
+        return results
+
     def prune_retention(self, incident_days: int, audit_days: int) -> dict[str, int]:
         now = _utc_now()
         now_iso = _iso(now)

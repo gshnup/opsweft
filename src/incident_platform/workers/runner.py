@@ -9,7 +9,7 @@ import uuid
 from typing import Protocol
 
 from incident_platform.observability.logging import log_event
-from incident_platform.observability.metrics import JOB_QUEUE_DEPTH
+from incident_platform.observability.metrics import sync_store_metrics
 from incident_platform.schemas import IncidentStatus, JobStatus
 from incident_platform.storage.sqlite import JobRecord, SQLiteStore
 
@@ -174,6 +174,4 @@ class DurableWorkerPool:
             await self._update_queue_gauges()
 
     async def _update_queue_gauges(self) -> None:
-        counts = await asyncio.to_thread(self.store.get_queue_counts)
-        for status_name, val in counts.items():
-            JOB_QUEUE_DEPTH.labels(status=status_name).set(val)
+        await asyncio.to_thread(sync_store_metrics, self.store)

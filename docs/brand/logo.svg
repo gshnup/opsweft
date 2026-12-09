@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" width="360" height="72" role="img" aria-labelledby="opsweft-logo-title">
+  <title id="opsweft-logo-title">OpsWeft — Incident Intelligence &amp; Verified Remediation Platform</title>
+  <rect x="1" y="1" width="358" height="70" rx="12" fill="#0F172A" stroke="#1E293B" stroke-width="2"/>
+  <g transform="translate(14, 12)">
+    <rect x="0" y="0" width="48" height="48" rx="9" fill="#1E293B"/>
+    <path d="M10 17H38M10 31H38" stroke="#F8FAFC" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M17 10V38M31 10V38" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="19" y="19" width="10" height="10" rx="2.5" fill="#0EA5E9"/>
+    <path d="M21.5 24.2L23.3 26L26.5 22.2" stroke="#0F172A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="76" y="34" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4">OpsWeft</text>
+  <text x="76" y="52" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" letter-spacing="0.9">SIGNALS IN. VERIFIED RECOVERY OUT.</text>
+</svg>

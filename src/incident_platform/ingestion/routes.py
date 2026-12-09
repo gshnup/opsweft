@@ -18,10 +18,12 @@ from fastapi import (
     Response,
     status,
 )
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import ValidationError
 
+from incident_platform import __version__
 from incident_platform.config import Settings
+from incident_platform.console import CONSOLE_DIR
 from incident_platform.correlation.service import CorrelationService
 from incident_platform.ingestion.rate_limiter import SlidingWindowRateLimiter
 from incident_platform.observability.logging import log_event
@@ -30,12 +32,27 @@ from incident_platform.observability.metrics import (
     WEBHOOK_ACK_LATENCY,
     WEBHOOKS_RECEIVED,
     render_prometheus_metrics,
+    sync_store_metrics,
 )
 from incident_platform.schemas import AlertmanagerWebhookPayload, ApprovalDecisionRequest
 from incident_platform.storage.sqlite import SQLiteStore
 from incident_platform.workers.runner import DurableWorkerPool
 
 logger = logging.getLogger("incident_platform.ingestion")
+
+_CONSOLE_SECURITY_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+
+_CONSOLE_ASSETS: dict[str, tuple[str, str]] = {
+    "console.css": ("console.css", "text/css; charset=utf-8"),
+    "console.js": ("console.js", "application/javascript; charset=utf-8"),
+    "icon.svg": ("icon.svg", "image/svg+xml"),
+}
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -114,6 +131,36 @@ def _enqueue_resolved_notifications(
 def build_router() -> APIRouter:
     router = APIRouter()
 
+    @router.get("/")
+    async def root_descriptor() -> dict[str, str]:
+        return {
+            "product": "OpsWeft",
+            "descriptor": "Incident Intelligence & Verified Remediation Platform",
+            "tagline": "Signals in. Verified recovery out.",
+            "version": __version__,
+            "console_url": "/console",
+            "docs_url": "/docs",
+            "readyz_url": "/readyz",
+            "metrics_url": "/metrics",
+        }
+
+    @router.get("/console")
+    async def operator_console() -> HTMLResponse:
+        html_text = (CONSOLE_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(content=html_text, headers=_CONSOLE_SECURITY_HEADERS)
+
+    @router.get("/console/assets/{asset_name}")
+    async def operator_console_asset(asset_name: str) -> Response:
+        asset = _CONSOLE_ASSETS.get(asset_name)
+        if asset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Console asset not found",
+            )
+        filename, media_type = asset
+        raw = (CONSOLE_DIR / filename).read_bytes()
+        return Response(content=raw, media_type=media_type, headers=_CONSOLE_SECURITY_HEADERS)
+
     @router.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -126,6 +173,7 @@ def build_router() -> APIRouter:
         breaker = store.get_circuit_breaker_state()
         CIRCUIT_BREAKER_OPEN.set(1 if breaker.get("open") else 0)
         payload = {
+            "product": "OpsWeft",
             "status": "ready" if db_ok else "degraded",
             "sqlite_ok": db_ok,
             "dry_run": settings.DRY_RUN,
@@ -140,7 +188,10 @@ def build_router() -> APIRouter:
         )
 
     @router.get("/metrics")
-    async def metrics() -> Response:
+    async def metrics(request: Request) -> Response:
+        store: SQLiteStore = request.app.state.store
+        if store.check_health():
+            sync_store_metrics(store)
         data, content_type = render_prometheus_metrics()
         return Response(content=data, media_type=content_type)
 
@@ -236,6 +287,57 @@ def build_router() -> APIRouter:
                 detail="Incident not found",
             )
         return detail
+
+    @router.get(
+        "/api/v1/approvals",
+        dependencies=[Depends(require_operator_principal)],
+    )
+    async def list_approvals(
+        request: Request,
+        approval_status: str | None = Query(default=None, alias="status"),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        store: SQLiteStore = request.app.state.store
+        rows = store.list_approvals(status=approval_status, limit=limit, offset=offset)
+        return {"items": rows, "count": len(rows)}
+
+    @router.get(
+        "/api/v1/system/overview",
+        dependencies=[Depends(require_operator_principal)],
+    )
+    async def system_overview(request: Request) -> dict[str, Any]:
+        store: SQLiteStore = request.app.state.store
+        settings: Settings = request.app.state.settings
+        db_ok = store.check_health()
+        audit_ok = store.verify_audit_chain() if db_ok else False
+        breaker = store.get_circuit_breaker_state() if db_ok else {}
+        inc_counts = store.get_incident_status_counts() if db_ok else {}
+        queue_counts = store.get_queue_counts() if db_ok else {}
+        pending_approvals = (
+            len(store.list_approvals(status="PENDING_APPROVAL", limit=200)) if db_ok else 0
+        )
+        return {
+            "product": "OpsWeft",
+            "version": __version__,
+            "health": {
+                "sqlite_ok": db_ok,
+                "audit_chain_valid": audit_ok,
+                "circuit_breaker": breaker,
+            },
+            "runtime_flags": {
+                "app_env": settings.APP_ENV,
+                "dry_run": settings.DRY_RUN,
+                "auto_remediate": settings.AUTO_REMEDIATE,
+                "llm_provider": settings.LLM_PROVIDER,
+                "ollama_model": settings.OLLAMA_MODEL,
+                "slack_live": settings.live_slack_active,
+                "dqn_mode": settings.DQN_MODE,
+            },
+            "incident_counts": inc_counts,
+            "pending_approvals_count": pending_approvals,
+            "queue_counts": queue_counts,
+        }
 
     @router.post("/api/v1/approvals/{approval_id}/decision")
     async def decide_approval(

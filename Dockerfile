@@ -1,13 +1,23 @@
-# Multi-stage, non-root runtime image for the Unified Incident Platform
+# Multi-stage, non-root runtime image for OpsWeft (package: incident_platform)
 FROM python:3.12-slim AS builder
 
 WORKDIR /build
 COPY pyproject.toml ./
+
+ENV PIP_DEFAULT_TIMEOUT=180 \
+    PIP_RETRIES=15
+
+RUN python -m venv /opt/venv
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']))" > /tmp/deps.txt \
+    && /opt/venv/bin/pip install setuptools wheel -r /tmp/deps.txt \
+    && rm -f /tmp/deps.txt
+
+COPY README.md ./
 COPY src ./src
 
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir .
+RUN /opt/venv/bin/pip install --no-cache-dir --no-build-isolation --no-deps .
 
 
 FROM python:3.12-slim AS runtime
@@ -39,6 +49,11 @@ ENV PATH="/opt/venv/bin:$PATH" \
     ANSIBLE_LOCAL_TEMP="/home/appuser/.ansible/tmp" \
     PYTHONUNBUFFERED=1 \
     SQLITE_DB_PATH="/data/incident_platform.db"
+
+LABEL org.opencontainers.image.title="OpsWeft" \
+      org.opencontainers.image.description="OpsWeft — Incident Intelligence & Verified Remediation Platform" \
+      org.opencontainers.image.source="https://github.com/gshnup/opsweft" \
+      org.opencontainers.image.licenses="MIT"
 
 USER appuser
 EXPOSE 8000

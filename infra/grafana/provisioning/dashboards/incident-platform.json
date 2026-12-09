@@ -5,74 +5,113 @@
   "panels": [
     {
       "id": 1,
-      "title": "Service Availability (up / Blackbox)",
+      "title": "Service, Probe & Monitoring Health",
       "type": "stat",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "green", "value": 1}
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": "firing alerts|circuit breaker"},
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "red", "value": 1}
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
       "gridPos": {"h": 6, "w": 8, "x": 0, "y": 0},
       "targets": [
-        {"expr": "up{job=~\"incident-platform|paymentservice\"}", "legendFormat": "{{job}}"},
-        {"expr": "probe_success{job=\"blackbox-http\"}", "legendFormat": "blackbox:{{instance}}"}
+        {"expr": "up{job=~\"incident-platform|paymentservice\"}", "legendFormat": "{{job}} scrape"},
+        {"expr": "probe_success{job=\"blackbox-http\"}", "legendFormat": "blackbox:{{instance}}"},
+        {"expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)", "legendFormat": "firing alerts"},
+        {"expr": "incident_circuit_breaker_open", "legendFormat": "circuit breaker"}
       ]
     },
     {
       "id": 2,
-      "title": "Alertmanager Webhooks by Outcome",
+      "title": "Incident Volume (Severity) & Active Lifecycle States",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "gridPos": {"h": 6, "w": 8, "x": 8, "y": 0},
       "targets": [
-        {"expr": "sum by (outcome) (incident_webhooks_received_total)", "legendFormat": "total:{{outcome}}"},
-        {"expr": "sum by (outcome) (rate(incident_webhooks_received_total[1m]))", "legendFormat": "rate:{{outcome}}"}
+        {"expr": "sum by (severity) (incident_opened_total)", "legendFormat": "opened_severity:{{severity}}"},
+        {"expr": "incident_active_count{status=~\"DETECTED|INVESTIGATING|DECIDING|AWAITING_APPROVAL|EXECUTING|VERIFYING|DRY_RUN_LOGGED|RECOVERED|ESCALATED|RESOLVED\"}", "legendFormat": "state:{{status}}"}
       ]
     },
     {
       "id": 3,
-      "title": "Job Queue Depth & Circuit Breaker",
+      "title": "Webhook Ingestion & Worker Queue Depth",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "gridPos": {"h": 6, "w": 8, "x": 16, "y": 0},
       "targets": [
-        {"expr": "incident_job_queue_depth", "legendFormat": "queue:{{status}}"},
-        {"expr": "incident_circuit_breaker_open", "legendFormat": "circuit_breaker_open"}
+        {"expr": "sum by (outcome) (incident_webhooks_received_total)", "legendFormat": "webhooks:{{outcome}}"},
+        {"expr": "incident_job_queue_depth", "legendFormat": "queue:{{status}}"}
       ]
     },
     {
       "id": 4,
-      "title": "Webhook ACK Latency p95 (s)",
+      "title": "Webhook ACK & AI Investigation Latency (p95 s)",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
       "gridPos": {"h": 7, "w": 8, "x": 0, "y": 6},
       "targets": [
-        {"expr": "histogram_quantile(0.95, sum by (le) (rate(incident_webhook_ack_latency_seconds_bucket[5m])))", "legendFormat": "p95_ack_s"}
+        {"expr": "histogram_quantile(0.95, sum by (le) (rate(incident_webhook_ack_latency_seconds_bucket[5m])))", "legendFormat": "webhook_ack_p95_s"},
+        {"expr": "histogram_quantile(0.95, sum by (le) (rate(incident_llm_duration_seconds_bucket[5m])))", "legendFormat": "llm_investigation_p95_s"}
       ]
     },
     {
       "id": 5,
-      "title": "Remediation Executions & Verification Outcomes",
+      "title": "AI Confidence & Policy Decisions (Separate from Severity)",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "gridPos": {"h": 7, "w": 8, "x": 8, "y": 6},
       "targets": [
-        {"expr": "sum by (adapter, outcome) (incident_remediation_executions_total)", "legendFormat": "{{adapter}}:{{outcome}}"},
-        {"expr": "sum by (outcome) (incident_verification_outcomes_total)", "legendFormat": "verify:{{outcome}}"}
+        {"expr": "sum by (llm_status, confidence) (incident_investigations_total)", "legendFormat": "ai:{{llm_status}}/conf:{{confidence}}"},
+        {"expr": "sum by (action, mode) (incident_remediation_decisions_total)", "legendFormat": "policy:{{action}} ({{mode}})"}
       ]
     },
     {
       "id": 6,
-      "title": "PaymentService Error Rate & Requests",
+      "title": "Remediation Executions, Verification & Workload 5xx",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "gridPos": {"h": 7, "w": 8, "x": 16, "y": 6},
       "targets": [
-        {"expr": "paymentservice_error_rate", "legendFormat": "error_rate_gauge"},
-        {"expr": "sum by (status_code) (increase(paymentservice_requests_total[5m]))", "legendFormat": "5m:{{status_code}}"}
+        {"expr": "sum by (adapter, outcome) (incident_remediation_executions_total)", "legendFormat": "exec:{{adapter}}:{{outcome}}"},
+        {"expr": "sum by (outcome) (incident_verification_outcomes_total)", "legendFormat": "verify:{{outcome}}"},
+        {"expr": "sum by (status_code) (increase(paymentservice_requests_total{status_code=~\"200|500\"}[5m]))", "legendFormat": "paymentservice_5m:{{status_code}}"}
       ]
     }
   ],
   "refresh": "10s",
   "schemaVersion": 39,
   "style": "dark",
-  "title": "Incident Platform Operations",
+  "title": "OpsWeft — Incident Intelligence & Verification Overview",
   "uid": "incident-platform-ops",
-  "version": 1
+  "version": 2
 }

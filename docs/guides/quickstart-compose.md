@@ -1,12 +1,14 @@
-# Quickstart: Reproducible Local Docker Compose Stack
+# OpsWeft Quickstart: Reproducible Local Docker Compose Stack
 
 This is the **primary local demonstration path**. It requires only Docker Desktop / Docker Engine with Docker Compose and uses zero paid cloud resources.
+
+> **Fastest Path (Windows 11 PowerShell):** Run `.\scripts\setup.ps1`, `.\scripts\demo.ps1`, and `.\scripts\stop.ps1` from `C:\devops-flagship-audit\incident-platform`. *(Linux/WSL2: `./scripts/setup.sh`, `./scripts/demo.sh`, `./scripts/stop.sh`.)*
 
 ## Stack Services (`infra/docker-compose.yml`)
 
 | Service | Port | Role |
 |---|---|---|
-| `incident-platform` | `8000` | FastAPI control plane, SQLite WAL durable queue, correlation, grounded diagnosis, policy engine, approvals, verifier |
+| `incident-platform` | `8000` | OpsWeft FastAPI control plane (`/console`, `/docs`), SQLite WAL durable queue, correlation, grounded diagnosis, policy engine, approvals, verifier |
 | `paymentservice` | `8088` | Sample fault-injectable Flask service exposing `/health`, `/metrics`, `/pay`, `/crash` |
 | `mock-web-target` | `8080` | Nginx static target probed by Blackbox Exporter |
 | `blackbox-exporter` | `9115` | HTTP `http_2xx` availability prober |
@@ -14,12 +16,12 @@ This is the **primary local demonstration path**. It requires only Docker Deskto
 | `alertmanager` | `9093` | Sends Bearer-authenticated `firing` & `resolved` webhooks to `/api/v1/alerts/webhook` |
 | `loki` | `3100` | Stores structured container logs pushed by Grafana Alloy |
 | `alloy` | — | **Grafana Alloy `v1.5.1`** (replaces EOL Promtail); tails Docker container logs and ships to Loki |
-| `grafana` | `3000` | Pre-provisioned `Prometheus` (`uid: Prometheus`), `Loki` (`uid: Loki`), and `Incident Platform Operations` dashboard |
+| `grafana` | `3000` | Pre-provisioned `Prometheus` (`uid: Prometheus`), `Loki` (`uid: Loki`), and `OpsWeft — Incident Intelligence & Verification Overview` 6-panel dashboard |
 | `ollama` *(optional)* | `11434` | Enabled via `--profile local-llm` (loopback-bound `127.0.0.1:11434`) or routed via `COMPOSE_OLLAMA_URL=http://host.docker.internal:11434` to host/WSL2 Ollama |
 
-## 1. Prepare Local Secrets (Never Commit `.env` or `.secrets/`)
+## 1. Prepare Local Secrets (Recommended: `.\scripts\setup.ps1`)
 
-From `incident-platform/`:
+Or manually from `incident-platform/` (never commit `.env` or `.secrets/`):
 
 ```bash
 cp .env.example .env
@@ -55,10 +57,11 @@ On Windows 11 with WSL2 (`Ubuntu-22.04`) running `ollama.service` bound strictly
 - With `.env` using `COMPOSE_OLLAMA_URL=http://host.docker.internal:11434` and `OLLAMA_TIMEOUT_SECONDS=300.0` (recommended for CPU-only `mistral:7b` at `~150–240s`), `incident-platform` reaches the existing WSL2 model cleanly over Docker Desktop's `host.docker.internal` loopback relay while returning HTTP `202 Accepted` in `< 5 ms`.
 
 Open:
+- OpsWeft Operator Console: http://localhost:8000/console
 - Platform API docs: http://localhost:8000/docs
 - Prometheus: http://localhost:9090
 - Alertmanager: http://localhost:9093
-- Grafana (`admin` + `GF_SECURITY_ADMIN_PASSWORD`): http://localhost:3000
+- Grafana (`admin` + `GF_SECURITY_ADMIN_PASSWORD`): http://localhost:3000/d/incident-platform-ops
 
 ## 3. Trigger End-to-End Incident Flows
 

@@ -1,6 +1,6 @@
-# Security & Safety Architecture
+# OpsWeft Security & Safety Architecture
 
-Every integration point from the baseline Korrelate and Autonomous Incident Remediation Loop audit was redesigned under fail-closed security controls.
+Every integration point from the baseline Korrelate and Autonomous Incident Remediation Loop audit was redesigned under fail-closed security controls inside `C:\devops-flagship-audit\incident-platform`.
 
 ## Remediation & Safety Guardrails
 
@@ -19,7 +19,8 @@ Every integration point from the baseline Korrelate and Autonomous Incident Reme
 
 ## Authentication & Secret Management
 
-- **Separate Scoped Bearer Tokens:** Webhook ingestion uses `WEBHOOK_AUTH_TOKEN`; incident inspection, approvals, and circuit-breaker resets require a distinct token mapped in `OPERATOR_TOKENS_JSON` to an operator identity (`hmac.compare_digest` constant-time comparison). Cross-scope tokens return `403 Forbidden`; missing/invalid credentials return `401 Unauthorized`.
+- **Separate Scoped Bearer Tokens:** Webhook ingestion uses `WEBHOOK_AUTH_TOKEN`; incident/approval inspection (`/api/v1/incidents`, `/api/v1/approvals`, `/api/v1/system/overview`), approvals, and circuit-breaker resets require a distinct token mapped in `OPERATOR_TOKENS_JSON` to an operator identity (`hmac.compare_digest` constant-time comparison). Cross-scope tokens return `403 Forbidden`; missing/invalid credentials return `401 Unauthorized`.
+- **CSP-Hardened Operator Console (`GET /console`):** Serves static HTML/CSS/JS with zero inline scripts (`script-src 'self'`), DOM-safe `textContent` updates, in-memory token entry, and zero unauthenticated incident data exposure.
 - **Server-Side Operator Attribution & Binding:** Approvals derive principal identity from server token configuration—never trusted JSON fields—and validate `(incident_id, decision_id, requested_action, target_host)` atomically (`422` on mismatch, `409` on replay, `410` on expiry).
 - **Redacted Logging & Disabled Default Slack:** `SecretRedactionFilter` masks Slack webhook URLs (`hooks.slack.com/services/...`), Bearer tokens, and Authorization headers across all log streams. `SLACK_ENABLED` defaults to `false` (console fallback), never retaining legacy exposed webhook URLs.
 - **Configuration Validation:** Production mode (`APP_ENV=production`) refuses startup if placeholder secrets or empty tokens remain configured.
@@ -28,7 +29,7 @@ Every integration point from the baseline Korrelate and Autonomous Incident Reme
 
 - **Zero Arbitrary `pickle` Deserialization:** `DQNScorer` strictly rejects checkpoints unless `DQN_MODE=shadow`, `AIOPS_TRUSTED_MODEL_SHA256` matches the file's SHA-256 digest (`hmac.compare_digest`), PyTorch loads with `weights_only=True`, and every tensor key/shape matches `EXPECTED_TENSOR_SHAPES`. Untrusted NumPy/pickle checkpoints fail verification (`tests/unit/test_dqn_safety.py`).
 - **Empirical Justification for Shadow-Only ML:** In clean non-leaky synthetic evaluations (`ml/eval_report.json`), the trained DQN (`7849.45` mean reward) did **not** exceed the deterministic rule baseline (`7862.95` mean reward, `100.0%` appropriate action rate). Therefore, the ML scorer is never permitted execution authority.
-- **LLM Prompt-Injection Hardening:** Untrusted container/application logs are normalized, length-bounded (`max 160` chars/line), stripped of control characters, and placed exclusively inside fenced data blocks.
+- **LLM Prompt-Injection Hardening:** Untrusted container/application logs are normalized, length-bounded (`max 250` chars/line via `sanitize_text`), stripped of ANSI/control characters, and placed exclusively inside `<telemetry_data>` fenced blocks.
 
 ## Infrastructure Hardening Summary
 

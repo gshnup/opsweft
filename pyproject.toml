@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "incident-platform"
 version = "0.1.0"
-description = "Unified AI-Assisted Incident Intelligence, Policy Decision & Safe Remediation Platform"
+description = "OpsWeft — Incident Intelligence & Verified Remediation Platform"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -38,6 +38,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+incident_platform = ["console/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,8 +1,11 @@
 .git
 .venv
+.tools
 .env
 .env.*
 .secrets
+kubeconfig
+.coverage
 data
 tests
 ml/env
@@ -18,4 +21,5 @@ __pycache__
 .ruff_cache
 .vagrant
 *.db*
+*.bak
 *.log

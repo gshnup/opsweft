@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+
+from incident_platform.schemas import IncidentStatus, JobStatus
+
+if TYPE_CHECKING:
+    from incident_platform.storage.sqlite import SQLiteStore
 
 WEBHOOKS_RECEIVED = Counter(
     "incident_webhooks_received_total",
@@ -53,6 +60,27 @@ CIRCUIT_BREAKER_OPEN = Gauge(
     "incident_circuit_breaker_open",
     "1 if global remediation circuit breaker is open, else 0",
 )
+ACTIVE_INCIDENTS = Gauge(
+    "incident_active_count",
+    "Current incidents in SQLite store by lifecycle status",
+    ["status"],
+)
+
+
+def sync_store_metrics(store: SQLiteStore) -> None:
+    """Refresh Prometheus gauge series directly from authoritative SQLite state."""
+    for status_name, val in store.get_queue_counts().items():
+        JOB_QUEUE_DEPTH.labels(status=status_name).set(val)
+    for st in JobStatus:
+        if st.value not in JOB_QUEUE_DEPTH._metrics:  # pragma: no cover - initialized above
+            JOB_QUEUE_DEPTH.labels(status=st.value).set(0)
+
+    inc_counts = store.get_incident_status_counts()
+    for inc_status in IncidentStatus:
+        ACTIVE_INCIDENTS.labels(status=inc_status.value).set(inc_counts.get(inc_status.value, 0))
+
+    breaker = store.get_circuit_breaker_state()
+    CIRCUIT_BREAKER_OPEN.set(1 if breaker.get("open") else 0)
 
 
 def render_prometheus_metrics() -> tuple[bytes, str]:

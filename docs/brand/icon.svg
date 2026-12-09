@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="opsweft-icon-title">
+  <title id="opsweft-icon-title">OpsWeft Icon</title>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#0F172A" stroke="#1E293B" stroke-width="2"/>
+  <path d="M14 22H50M14 42H50" stroke="#F8FAFC" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M22 14V50M42 14V50" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
+  <rect x="26" y="26" width="12" height="12" rx="3" fill="#0EA5E9"/>
+  <path d="M29.2 32.2L31.4 34.4L35.2 29.8" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

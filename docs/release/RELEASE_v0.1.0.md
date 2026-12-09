@@ -1,13 +1,14 @@
-# GitHub Repository & Release Plan (`v0.1.0`)
+# OpsWeft GitHub Repository & Release Plan (`v0.1.0`)
 
 ## 1. Proposed Repository Metadata
 
-- **Suggested Repository Name:** `incident-platform` (or `unified-incident-platform`)
+- **Suggested Repository Name:** `opsweft` (target remote: `https://github.com/gshnup/opsweft`, checked `404` on 2026-12-09)
+- **Product Tagline:** `Signals in. Verified recovery out.`
 - **Repository Description:**
-  `Safety-first DevOps & SRE incident response platform unifying Alertmanager correlation, Prometheus/Alloy/Loki telemetry, prompt-delimited Ollama diagnosis, deterministic fail-closed policy, bound operator approvals, and allowlisted Ansible remediation.`
+  `OpsWeft — Incident Intelligence & Verified Remediation Platform unifying Alertmanager correlation, Prometheus/Alloy/Loki telemetry, prompt-delimited Ollama diagnosis, deterministic fail-closed policy, bound operator approvals, and allowlisted Ansible recovery.`
 - **License:** `MIT` ([LICENSE](../../LICENSE))
 - **Suggested GitHub Topics:**
-  `sre`, `devops`, `aioops`, `incident-management`, `fastapi`, `prometheus`, `grafana-alloy`, `loki`, `alertmanager`, `ollama`, `ansible`, `kubernetes`, `helm`, `terraform`, `sqlite`
+  `opsweft`, `sre`, `devops`, `aioops`, `incident-management`, `fastapi`, `prometheus`, `grafana-alloy`, `loki`, `alertmanager`, `ollama`, `ansible`, `kubernetes`, `helm`, `terraform`, `sqlite`
 
 ---
 

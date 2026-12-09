@@ -50,15 +50,21 @@ def test_grafana_dashboard_matches_datasource_uid_and_platform_metrics() -> None
         REPO_ROOT / "src" / "incident_platform" / "observability" / "metrics.py"
     ).read_text(encoding="utf-8")
 
+    assert "OpsWeft" in dashboard["title"]
+    assert len(dashboard["panels"]) == 6
+    metrics_seen: set[str] = set()
     for panel in dashboard["panels"]:
         assert panel["datasource"]["uid"] in datasource_uids
         for target in panel["targets"]:
             expr = target["expr"]
             for metric_name in re.findall(r"\b(incident_[a-z0-9_]+)\b", expr):
                 base_name = metric_name.removesuffix("_bucket")
+                metrics_seen.add(metric_name)
                 assert (
                     base_name in metrics_py
                 ), f"Dashboard references unknown metric: {metric_name}"
+    assert "incident_active_count" in metrics_seen
+    assert "incident_llm_duration_seconds_bucket" in metrics_seen
 
 
 def test_k8s_alert_rules_align_with_paymentservice_metrics() -> None:

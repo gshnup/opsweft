@@ -1,6 +1,7 @@
 apiVersion: v2
 name: incident-platform
-description: Unified AI-Assisted Incident Intelligence, Policy Decision & Safe Remediation Platform
+description: OpsWeft — Incident Intelligence & Verified Remediation Platform
+home: https://github.com/gshnup/opsweft
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

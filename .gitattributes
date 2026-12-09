@@ -1,0 +1,2 @@
+# Enforce Unix LF line endings on shell scripts so WSL2/Linux bash never sees CRLF
+*.sh text eol=lf

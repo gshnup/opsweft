@@ -29,8 +29,8 @@
         content: |
           <!doctype html>
           <html lang="en">
-          <head><meta charset="utf-8"><title>Incident Platform Web Node</title></head>
-          <body><h1>Managed Web Node</h1><p>Host: 192.168.56.11</p></body>
+          <head><meta charset="utf-8"><title>OpsWeft Managed Web Node</title></head>
+          <body><h1>OpsWeft Managed Web Node</h1><p>Host: 192.168.56.11</p></body>
           </html>
       when: "'web' in group_names"
 

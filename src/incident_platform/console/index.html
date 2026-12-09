@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpsWeft — Operator Console</title>
+  <link rel="icon" type="image/svg+xml" href="/console/assets/icon.svg">
+  <link rel="stylesheet" href="/console/assets/console.css">
+  <script defer src="/console/assets/console.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/console/assets/icon.svg" alt="OpsWeft" class="logo">
+      <div>
+        <h1>OpsWeft Operator Console</h1>
+        <p class="subtitle">Incident Intelligence &amp; Verified Remediation Platform</p>
+      </div>
+    </div>
+    <form id="auth-form" class="auth-bar" autocomplete="off">
+      <label for="token-input" class="sr-only">Operator Bearer Token</label>
+      <input id="token-input" type="password" placeholder="Operator Bearer token (memory only)" required>
+      <button type="submit" class="btn-primary">Connect</button>
+      <button type="button" id="refresh-btn" class="btn-secondary" disabled>Refresh</button>
+      <a href="/docs" class="nav-link">OpenAPI</a>
+    </form>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="banner hidden" role="status"></div>
+
+    <section class="grid-summary" aria-label="System Health">
+      <article class="card">
+        <h2>Platform Health</h2>
+        <div id="health-summary" class="kv-list">Connect with an operator token to inspect state.</div>
+        <button type="button" id="reset-breaker-btn" class="btn-danger hidden">Reset Circuit Breaker</button>
+      </article>
+      <article class="card">
+        <h2>Active Lifecycle Counts</h2>
+        <div id="incident-counts" class="pill-wrap">—</div>
+      </article>
+      <article class="card">
+        <h2>Worker Queue</h2>
+        <div id="queue-counts" class="pill-wrap">—</div>
+      </article>
+    </section>
+
+    <section class="card" aria-label="Pending Operator Approvals">
+      <div class="card-head">
+        <h2>Pending Approvals</h2>
+        <span id="approval-count" class="badge">0</span>
+      </div>
+      <div id="approvals-list" class="table-wrap">Connect to view pending approvals.</div>
+    </section>
+
+    <section class="split-grid">
+      <article class="card" aria-label="Incidents">
+        <div class="card-head">
+          <h2>Incidents</h2>
+          <select id="status-filter" aria-label="Filter incident status">
+            <option value="">All Statuses</option>
+            <option value="INVESTIGATING">INVESTIGATING</option>
+            <option value="AWAITING_APPROVAL">AWAITING_APPROVAL</option>
+            <option value="EXECUTING">EXECUTING</option>
+            <option value="VERIFYING">VERIFYING</option>
+            <option value="DRY_RUN_LOGGED">DRY_RUN_LOGGED</option>
+            <option value="RECOVERED">RECOVERED</option>
+            <option value="ESCALATED">ESCALATED</option>
+            <option value="RESOLVED">RESOLVED</option>
+          </select>
+        </div>
+        <div id="incidents-list" class="incident-list">Connect to load incidents.</div>
+      </article>
+
+      <article class="card" aria-label="Incident Detail">
+        <div class="card-head">
+          <h2>Incident Inspector</h2>
+          <span id="selected-id" class="mono muted">None selected</span>
+        </div>
+        <div id="incident-detail">Select an incident to inspect telemetry, grounded AI synthesis, deterministic policy decision, remediation history, recovery verification, and hash-chained audit trail.</div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

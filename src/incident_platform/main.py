@@ -13,6 +13,7 @@ from incident_platform.correlation.service import CorrelationService
 from incident_platform.ingestion.rate_limiter import SlidingWindowRateLimiter
 from incident_platform.ingestion.routes import build_router
 from incident_platform.observability.logging import configure_logging, log_event
+from incident_platform.observability.metrics import sync_store_metrics
 from incident_platform.reporting.slack import SlackNotifier
 from incident_platform.storage.sqlite import SQLiteStore
 from incident_platform.workers.orchestrator import IncidentOrchestrator
@@ -39,6 +40,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store.initialize()
+        sync_store_metrics(store)
         if hasattr(app.state, "custom_processor") and app.state.custom_processor is not None:
             processor: JobProcessor = app.state.custom_processor
         elif orchestrator_override is not None:
@@ -77,7 +79,8 @@ def create_app(
             log_event(app_logger, "info", "Incident platform stopped cleanly")
 
     app = FastAPI(
-        title="Unified Incident Intelligence & Automated Remediation Platform",
+        title="OpsWeft — Incident Intelligence & Verified Remediation Platform",
+        description="Signals in. Verified recovery out.",
         version=__version__,
         lifespan=lifespan,
     )

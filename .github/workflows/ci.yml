@@ -1,4 +1,4 @@
-name: CI Verification Pipeline
+name: OpsWeft CI Verification Pipeline
 
 on:
   push:
@@ -77,10 +77,20 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Lint YAML manifests
+      - name: Lint YAML manifests and validate shell scripts
         run: |
           pip install yamllint==1.35.1
           yamllint -c .yamllint.yml config infra src/incident_platform/remediation/playbooks .github/workflows
+          bash -n scripts/setup.sh scripts/demo.sh scripts/stop.sh
+          if command -v pwsh >/dev/null 2>&1; then
+            pwsh -NoProfile -Command '
+              foreach ($f in Get-ChildItem scripts/*.ps1) {
+                $errs = $null
+                [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
+                if ($errs.Count -gt 0) { Write-Error "$($f.Name): $($errs[0].Message)"; exit 1 }
+              }
+            '
+          fi
 
       - name: Lint Helm chart and render templates
         uses: azure/setup-helm@v4
