@@ -25,7 +25,11 @@ from incident_platform.diagnosis.llm import (
     OllamaInvestigator,
 )
 from incident_platform.observability.logging import log_event
-from incident_platform.observability.metrics import CIRCUIT_BREAKER_OPEN
+from incident_platform.observability.metrics import (
+    CIRCUIT_BREAKER_OPEN,
+    DEPENDENCY_LATENCY_SECONDS,
+    DEPENDENCY_UP,
+)
 from incident_platform.remediation.ansible_executor import AnsibleExecutor
 from incident_platform.remediation.executor import (
     DryRunExecutor,
@@ -35,25 +39,26 @@ from incident_platform.remediation.executor import (
 from incident_platform.reporting.slack import SlackNotifier
 from incident_platform.schemas import (
     ActionType,
+    CollectionStatus,
     ExecutionMode,
     ExecutionRequest,
     IncidentStatus,
     JobType,
     VerificationOutcome,
 )
-from incident_platform.storage.sqlite import JobRecord, SQLiteStore
+from incident_platform.storage.base import IncidentStore, JobRecord
 from incident_platform.verification.verifier import HealthVerifier
 
 logger = logging.getLogger("incident_platform.orchestrator")
 
 
 class IncidentOrchestrator:
-    """Executes INVESTIGATE, EXECUTE, and VERIFY jobs from SQLite queue."""
+    """Executes INVESTIGATE, EXECUTE, and VERIFY jobs from the durable queue."""
 
     def __init__(
         self,
         settings: Settings,
-        store: SQLiteStore,
+        store: IncidentStore,
         profiles: ProfileRegistry | None = None,
         prom_client: PrometheusClient | None = None,
         loki_client: LokiClient | None = None,
@@ -177,10 +182,31 @@ class IncidentOrchestrator:
             )
 
         profile = self.profiles.resolve(service, instance)
-        metrics, logs = await asyncio.gather(
-            self.prom_client.collect_profile(profile),
-            self.loki_client.collect(profile.logql),
-        )
+
+        async def _collect_prom() -> Any:
+            import time
+
+            t0 = time.perf_counter()
+            res = await self.prom_client.collect_profile(profile)
+            DEPENDENCY_LATENCY_SECONDS.labels(dependency="prometheus").observe(
+                time.perf_counter() - t0
+            )
+            prom_ok = any(pt.status != CollectionStatus.UNAVAILABLE for pt in res.values())
+            DEPENDENCY_UP.labels(dependency="prometheus").set(1 if (not res or prom_ok) else 0)
+            return res
+
+        async def _collect_loki() -> Any:
+            import time
+
+            t0 = time.perf_counter()
+            res = await self.loki_client.collect(profile.logql)
+            DEPENDENCY_LATENCY_SECONDS.labels(dependency="loki").observe(time.perf_counter() - t0)
+            DEPENDENCY_UP.labels(dependency="loki").set(
+                0 if res.status == CollectionStatus.UNAVAILABLE else 1
+            )
+            return res
+
+        metrics, logs = await asyncio.gather(_collect_prom(), _collect_loki())
         bundle = ContextBundler.build(
             incident_id=incident_id,
             service=service,
@@ -200,6 +226,10 @@ class IncidentOrchestrator:
             "summary": latest_ann.get("summary") or latest_ann.get("description") or "",
         }
         diagnosis = await self.investigator.diagnose(alert_meta, bundle)
+        DEPENDENCY_LATENCY_SECONDS.labels(dependency="ollama").observe(diagnosis.latency_seconds)
+        DEPENDENCY_UP.labels(dependency="ollama").set(
+            0 if diagnosis.status == "LLM_UNAVAILABLE" else 1
+        )
         await self.store.run_write(self.store.save_diagnosis, incident_id, diagnosis)
 
         latest_detail = self.store.get_incident_detail(incident_id)

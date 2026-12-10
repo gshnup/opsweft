@@ -32,9 +32,11 @@ from incident_platform.schemas import (
     RemediationDecision,
     TelemetryBundle,
 )
+from incident_platform.storage.base import IncidentStore
 from incident_platform.storage.sqlite import SQLiteStore
 from incident_platform.verification.verifier import HealthVerifier
 from incident_platform.workers.orchestrator import IncidentOrchestrator
+from incident_platform.workers.runner import DefaultNoopJobProcessor
 
 
 def _alert(name: str = "WebHttpProbeFailed", instance: str = "web") -> NormalizedAlert:
@@ -70,6 +72,7 @@ async def test_p1_01_open_circuit_breaker_blocks_pending_approval_and_execute(
         ANSIBLE_INVENTORY_PATH=inv,
     )
     app = create_app(cfg)
+    app.state.custom_processor = DefaultNoopJobProcessor(app.state.store)
     exec_calls: list[str] = []
 
     class _TrackingExecutor:
@@ -88,7 +91,7 @@ async def test_p1_01_open_circuit_breaker_blocks_pending_approval_and_execute(
             )
 
     with TestClient(app) as client:
-        store: SQLiteStore = app.state.store
+        store: IncidentStore = app.state.store
         inc_id, _, _ = store.ingest_firing_alert(_alert(), 300)
         with store.write_transaction() as c:
             c.execute(

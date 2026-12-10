@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from incident_platform.config import Settings
 from incident_platform.schemas import RemediationDecision
-from incident_platform.storage.sqlite import SQLiteStore
+from incident_platform.storage.base import IncidentStore
 
 
 class ApprovalService:
     """Coordinates approval creation and TTL expiry sweeps."""
 
-    def __init__(self, store: SQLiteStore, settings: Settings) -> None:
+    def __init__(self, store: IncidentStore, settings: Settings) -> None:
         self.store = store
         self.settings = settings
 

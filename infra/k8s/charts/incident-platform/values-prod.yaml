@@ -1,0 +1,101 @@
+# Production Kubernetes / Amazon EKS deployment profile for OpsWeft.
+# Prerequisites:
+#   1. Replace placeholder image repository/tag with a digest-pinned release image.
+#   2. Provision external Kubernetes Secret `incident-platform-secrets` containing:
+#      WEBHOOK_AUTH_TOKEN (sha256$...), OPERATOR_TOKENS_JSON (pbkdf2_sha256$... with RBAC roles),
+#      DATABASE_URL (postgresql://... with ?sslmode=require), SLACK_WEBHOOK_URL (optional).
+#   3. Provision TLS certificate Secret referenced by `ingress.tls[0].secretName`.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/gshnup/opsweft
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: opsweft-api
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+terminationGracePeriodSeconds: 35
+
+# Stateless API Pods in production (state lives in managed PostgreSQL).
+persistence:
+  enabled: false
+
+postgresql:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 384Mi
+  limits:
+    cpu: "1"
+    memory: 768Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+  tls:
+    - secretName: opsweft-tls
+      hosts:
+        - opsweft.internal
+  hosts:
+    - host: opsweft.internal
+      paths:
+        - path: /
+          pathType: Prefix
+
+env:
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  STORAGE_BACKEND: "postgres"
+  POSTGRES_POOL_MIN_SIZE: "2"
+  POSTGRES_POOL_MAX_SIZE: "10"
+  ALLOW_SQLITE_IN_PRODUCTION: "false"
+  BACKUP_DIR: "/tmp/backups"
+  RETENTION_SWEEP_INTERVAL_SECONDS: "300"
+  TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  ENABLE_HSTS: "true"
+  CORS_ALLOWED_ORIGINS: "[]"
+  ENABLE_TEST_ENDPOINT: "false"
+  DRY_RUN: "true"
+  AUTO_REMEDIATE: "false"
+  SLACK_ENABLED: "false"
+  DQN_MODE: "disabled"
+
+secrets:
+  existingSecret: "incident-platform-secrets"
+  create: false
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  allowSameNamespaceIngress: false
+  allowAnyIngressToAppPort: false
+  # Restrict PostgreSQL egress strictly to private VPC/RDS subnet CIDRs:
+  externalPostgresCidrs:
+    - "10.20.0.0/16"
+
+prometheus:
+  scrapeAnnotations: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 15s
+    scrapeTimeout: 5s
+    additionalLabels:
+      release: kube-prometheus-stack
+
+paymentservice:
+  enabled: false

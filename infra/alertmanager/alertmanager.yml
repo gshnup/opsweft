@@ -10,6 +10,12 @@ route:
   group_wait: 5s
   group_interval: 30s
   repeat_interval: 5m
+  routes:
+    # Prevent OpsWeft platform self-monitoring alerts from looping into its own remediation webhook.
+    # Attach an out-of-band receiver (PagerDuty/Email/Slack) here in production environments.
+    - matchers:
+        - category="opsweft-platform"
+      receiver: platform-ops-outofband
 
 receivers:
   - name: incident-platform-webhook
@@ -20,3 +26,5 @@ receivers:
           authorization:
             type: Bearer
             credentials_file: /etc/alertmanager/secrets/webhook_token
+
+  - name: platform-ops-outofband

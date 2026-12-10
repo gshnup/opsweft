@@ -7,9 +7,17 @@ metadata:
     {{- include "incident-platform.labels" . | nindent 4 }}
 spec:
   # SQLite WAL requires single-writer ownership over ReadWriteOnce PVC.
+  # With PostgreSQL persistence (persistence.enabled=false), Pods run statelessly with RollingUpdate.
   replicas: {{ .Values.replicaCount }}
   strategy:
-    type: {{ if .Values.persistence.enabled }}Recreate{{ else }}RollingUpdate{{ end }}
+    {{- if and .Values.persistence.enabled (ne (default "sqlite" .Values.env.STORAGE_BACKEND) "postgres") }}
+    type: Recreate
+    {{- else }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+    {{- end }}
   selector:
     matchLabels:
       {{- include "incident-platform.selectorLabels" . | nindent 6 }}
@@ -17,6 +25,7 @@ spec:
     metadata:
       labels:
         {{- include "incident-platform.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
       {{- if .Values.prometheus.scrapeAnnotations }}
       annotations:
         prometheus.io/scrape: "true"
@@ -24,7 +33,9 @@ spec:
         prometheus.io/path: "/metrics"
       {{- end }}
     spec:
-      serviceAccountName: {{ .Values.serviceAccount.name }}
+      serviceAccountName: {{ include "incident-platform.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 35 }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -49,6 +60,15 @@ spec:
           {{- end }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- if .Values.probes.startup }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: http
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}

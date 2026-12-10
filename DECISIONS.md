@@ -17,6 +17,10 @@ This log records core engineering decisions and source provenance linking back t
 | **ADR-007** | Safe PyTorch Loading (`weights_only=True`) | Baseline `aiops_dqn_v2.pth` embeds `numpy.int64` rejected by `weights_only=True`; requires clean re-export + tensor shape check + external `AIOPS_TRUSTED_MODEL_SHA256`. |
 | **ADR-008** | Scoped Ansible Executor + 2-Poll Verification | Runs allowlisted playbooks via argument arrays (`shell=False`) with `DRY_RUN=true` default; confirms recovery via Prometheus/Blackbox rather than Ansible exit code `0`. |
 | **ADR-009** | Local-First Docker Compose Stack | Full demo runs locally via Docker Compose without cloud billing; `kind`, Vagrant/VirtualBox, and hardened Terraform AWS EKS remain optional modules. |
+| **ADR-010** | Dual Storage: SQLite Demo + PostgreSQL Prod | Keeps SQLite WAL for local Compose demos while adding `PostgresStore` (`psycopg_pool`, `FOR UPDATE SKIP LOCKED`, advisory-locked audit hash chain, schema migrations) as mandatory production backend. *(See [ADR-010](docs/architecture/adr/ADR-010-postgresql-production-backend.md))* |
+| **ADR-011** | RBAC Roles, Hashed Tokens & Trusted Proxies | Enforces `viewer` / `operator` / `admin` scopes, `pbkdf2_sha256$`/`sha256$` hashed tokens, expiry, server-side revocation, `TRUSTED_PROXIES` IP/HSTS resolution, and origin checks. *(See [ADR-011](docs/architecture/adr/ADR-011-rbac-and-hashed-token-identity.md))* |
+| **ADR-012** | Cryptographic Approval Context Binding | Binds approval rows via SHA-256 `context_hash` over canonical decision attributes and blocks stale/superseded approvals atomically. *(See [ADR-012](docs/architecture/adr/ADR-012-approval-context-binding.md))* |
+| **ADR-013** | K8s Single-Writer vs Multi-Replica Profiles | Separates single-replica RWO SQLite (`Recreate`) from multi-replica PostgreSQL (`RollingUpdate`, `PodDisruptionBudget`, `startupProbe`, graceful lease release). *(See [ADR-013](docs/architecture/adr/ADR-013-kubernetes-deployment-profiles.md))* |
 
 ---
 

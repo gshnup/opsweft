@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
           cache: pip
@@ -39,14 +39,32 @@ jobs:
         run: mypy src ml
 
   test-and-coverage:
-    name: Unit, Integration, ML Safety & Coverage
+    name: Unit, Integration, Postgres & Supply-Chain Audit
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: opsweft
+          POSTGRES_PASSWORD: opsweft_ci_password
+          POSTGRES_DB: opsweft_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U opsweft -d opsweft_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    env:
+      OPSWEFT_TEST_DATABASE_URL: postgresql://opsweft:opsweft_ci_password@127.0.0.1:5432/opsweft_test
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
           cache: pip
@@ -57,27 +75,50 @@ jobs:
           pip install -e ".[dev]"
           pip install --extra-index-url https://download.pytorch.org/whl/cpu ".[ml]"
 
-      - name: Run pytest with coverage gate
+      - name: Run pytest with Postgres integration and coverage gate
         run: |
           pytest --cov=incident_platform --cov-report=term-missing --cov-fail-under=80
 
-      - name: Run pip-audit on installed packages
-        run: pip-audit --skip-editable
+      - name: Audit pinned runtime lockfile strictly
+        run: |
+          pip-audit --no-deps --strict -r requirements-runtime.lock
+
+      - name: Audit third-party environment including PyTorch CPU wheel via OSV
+        run: |
+          # Strip +cpu local version tag solely for OSV vulnerability lookup and exclude first-party package
+          python -m pip freeze --exclude-editable \
+            | sed 's/+cpu$//' \
+            | grep -v '^incident-platform' > /tmp/third-party-audit.txt
+          pip-audit --no-deps --strict -r /tmp/third-party-audit.txt --vulnerability-service osv
+
+      - name: Generate filesystem CycloneDX SBOM
+        run: |
+          mkdir -p artifacts
+          docker run --rm -v "$PWD:/workspace:ro" -v "$PWD/artifacts:/out" \
+            ghcr.io/aquasecurity/trivy:0.77.0 fs --format cyclonedx \
+            --output /out/opsweft-source-sbom.cdx.json /workspace
+
+      - name: Upload filesystem SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opsweft-source-sbom
+          path: artifacts/opsweft-source-sbom.cdx.json
+          retention-days: 30
 
   infra-and-security-validation:
-    name: YAML, Prometheus, Compose, Terraform & Container Build
+    name: IaC, Helm, Terraform, Container Build & Trivy Gates
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
           cache: pip
 
-      - name: Lint YAML manifests and validate shell scripts
+      - name: Lint YAML manifests and validate shell/PowerShell scripts
         run: |
           pip install yamllint==1.35.1
           yamllint -c .yamllint.yml config infra src/incident_platform/remediation/playbooks .github/workflows
@@ -92,24 +133,28 @@ jobs:
             '
           fi
 
-      - name: Lint Helm chart and render templates
-        uses: azure/setup-helm@v4
+      - name: Setup Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
         with:
           version: "v3.20.2"
 
-      - name: Validate Helm chart
+      - name: Validate Helm chart profiles (default, kind, production)
         run: |
           helm lint infra/k8s/charts/incident-platform
           helm lint infra/k8s/charts/incident-platform \
             -f infra/k8s/charts/incident-platform/values-kind.yaml
+          helm lint infra/k8s/charts/incident-platform \
+            -f infra/k8s/charts/incident-platform/values-prod.yaml
           helm template incident-platform infra/k8s/charts/incident-platform \
             -f infra/k8s/charts/incident-platform/values-kind.yaml > /dev/null
+          helm template opsweft-prod infra/k8s/charts/incident-platform \
+            -f infra/k8s/charts/incident-platform/values-prod.yaml > /dev/null
 
       - name: Validate Docker Compose schema
         run: |
           docker compose --env-file .env.example -f infra/docker-compose.yml config -q
 
-      - name: Validate Prometheus config and alert rules
+      - name: Validate Prometheus and Alertmanager configs
         run: |
           docker run --rm --entrypoint promtool \
             -v "$PWD/infra/prometheus:/etc/prometheus:ro" \
@@ -117,6 +162,9 @@ jobs:
           docker run --rm --entrypoint promtool \
             -v "$PWD/infra/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v3.0.1 check rules /etc/prometheus/alert.rules.yml
+          docker run --rm --entrypoint amtool \
+            -v "$PWD/infra/alertmanager:/etc/alertmanager:ro" \
+            prom/alertmanager:v0.27.0 check-config /etc/alertmanager/alertmanager.yml
           docker run --rm --entrypoint promtool \
             -v "$PWD/infra/vagrant/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml
@@ -125,7 +173,7 @@ jobs:
             prom/prometheus:v3.0.1 check rules /etc/prometheus/alert.rules.yml
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d38e8881555d616ced269862dd # v3
         with:
           terraform_version: "1.9.8"
           terraform_wrapper: false
@@ -138,12 +186,17 @@ jobs:
           terraform validate
           terraform test -no-color
 
-      - name: Run static security scan on Terraform manifests
+      - name: Run Trivy IaC security scan on Kubernetes, Helm & Terraform
         run: |
           docker run --rm -v "$PWD/infra/terraform:/workspace:ro" \
             ghcr.io/aquasecurity/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 /workspace
+          docker run --rm -v "$PWD/infra/k8s:/workspace:ro" \
+            ghcr.io/aquasecurity/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 /workspace
+          docker run --rm -v "$PWD/infra/k8s/charts/incident-platform:/chart:ro" \
+            ghcr.io/aquasecurity/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 \
+            --helm-values /chart/values-prod.yaml /chart
 
-      - name: Check repository for accidentally committed webhook secrets
+      - name: Check repository for accidentally committed secrets
         run: |
           if git grep -nE "https://hooks\.slack\.com/services/T[0-9A-Za-z]+/B[0-9A-Za-z]+/[A-Za-z0-9]{16,}" \
             -- . ":!tests/*" ":!docs/audit/*"; then
@@ -152,10 +205,10 @@ jobs:
           fi
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Build application Docker image (no push)
-        uses: docker/build-push-action@v6
+      - name: Build OpsWeft application image (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: Dockerfile
@@ -163,11 +216,32 @@ jobs:
           load: true
           tags: incident-platform:ci
 
-      - name: Build paymentservice Docker image (no push)
-        uses: docker/build-push-action@v6
+      - name: Build paymentservice workload image (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: workloads/paymentservice
           file: workloads/paymentservice/Dockerfile
           push: false
           load: true
           tags: paymentservice:ci
+
+      - name: Scan built container images and emit CycloneDX SBOMs
+        run: |
+          mkdir -p artifacts
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/artifacts:/out" \
+            ghcr.io/aquasecurity/trivy:0.77.0 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            incident-platform:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/artifacts:/out" \
+            ghcr.io/aquasecurity/trivy:0.77.0 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            paymentservice:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/artifacts:/out" \
+            ghcr.io/aquasecurity/trivy:0.77.0 image --format cyclonedx --output /out/incident-platform-image.cdx.json \
+            incident-platform:ci
+          sha256sum artifacts/*.cdx.json > artifacts/SHA256SUMS.txt
+
+      - name: Upload container SBOM and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opsweft-image-sbom
+          path: artifacts/
+          retention-days: 30

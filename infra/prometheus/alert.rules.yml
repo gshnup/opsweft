@@ -38,3 +38,85 @@ groups:
         annotations:
           summary: "High CPU utilization on {{ $labels.instance }}"
           description: "Per-instance CPU usage exceeded 90% on {{ $labels.instance }}."
+
+  - name: opsweft-platform-slos
+    rules:
+      - alert: OpsWeftDatabaseDown
+        expr: incident_db_up == 0
+        for: 30s
+        labels:
+          severity: page
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft persistence database health check failed"
+          description: "OpsWeft /readyz database probe returned 0 for >30s."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#database-unavailable"
+
+      - alert: OpsWeftAuditChainInvalid
+        expr: incident_audit_chain_valid == 0
+        for: 0m
+        labels:
+          severity: page
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft cryptographic audit chain failed verification"
+          description: "SHA-256 tamper-evident hash chain verification reported failure."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#audit-chain-integrity"
+
+      - alert: OpsWeftCircuitBreakerOpen
+        expr: incident_circuit_breaker_open == 1
+        for: 1m
+        labels:
+          severity: critical
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft global remediation circuit breaker is OPEN"
+          description: "Automated execution is halted after consecutive remediation/verification failures."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#circuit-breaker-open"
+
+      - alert: OpsWeftQueueBacklogHigh
+        expr: incident_job_queue_oldest_pending_age_seconds > 120
+        for: 2m
+        labels:
+          severity: warning
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft oldest pending worker job exceeds 120s"
+          description: "Oldest pending job age is {{ $value | humanizeDuration }}."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#worker-queue-backlog"
+
+      - alert: OpsWeftDeadLetterJobs
+        expr: incident_job_queue_depth{status="DEAD_LETTER"} > 0 or increase(incident_job_dead_letters_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft durable queue recorded dead-letter jobs"
+          description: "Inspect escalated incidents and job_queue DEAD_LETTER rows for manual triage."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#dead-letter-queue"
+
+      - alert: OpsWeftBackupStaleOrFailed
+        expr: |
+          (incident_last_backup_timestamp_seconds > 0 and (time() - incident_last_backup_timestamp_seconds) > 86400)
+          or
+          (incident_last_backup_timestamp_seconds > 0 and incident_last_backup_success == 0)
+        for: 5m
+        labels:
+          severity: warning
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft database backup is failed or older than 24h"
+          description: "Trigger verified backup CLI or /api/v1/system/backup and inspect backup storage."
+          runbook: "docs/operations/BACKUP_RESTORE.md"
+
+      - alert: OpsWeftDependencyUnavailable
+        expr: incident_dependency_up{dependency=~"prometheus|database"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          category: opsweft-platform
+        annotations:
+          summary: "OpsWeft dependency {{ $labels.dependency }} is unavailable"
+          description: "OpsWeft failed to reach critical dependency {{ $labels.dependency }}."
+          runbook: "docs/operations/OPERATIONS_RUNBOOK.md#dependency-outage"

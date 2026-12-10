@@ -10,6 +10,7 @@ spec:
   podSelector:
     matchLabels:
       {{- include "incident-platform.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
   policyTypes:
     - Ingress
     - Egress
@@ -45,6 +46,26 @@ spec:
           port: {{ .Values.networkPolicy.prometheusPort }}
         - protocol: TCP
           port: {{ .Values.networkPolicy.lokiPort }}
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "incident-platform.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+    {{- if .Values.networkPolicy.externalPostgresCidrs }}
+    - to:
+        {{- range .Values.networkPolicy.externalPostgresCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
     {{- if .Values.networkPolicy.extraEgress }}
     {{- toYaml .Values.networkPolicy.extraEgress | nindent 4 }}
     {{- end }}

@@ -14,7 +14,7 @@ from incident_platform.schemas import (
     NormalizedAlert,
     parse_timestamp_safe,
 )
-from incident_platform.storage.sqlite import SQLiteStore
+from incident_platform.storage.base import IncidentStore
 
 
 def _normalize_severity(raw: str | None) -> str:
@@ -89,9 +89,9 @@ class BatchIngestionSummary:
 
 
 class CorrelationService:
-    """Normalizes incoming Alertmanager batches and updates durable SQLite state."""
+    """Normalizes incoming Alertmanager batches and updates durable persistence state."""
 
-    def __init__(self, store: SQLiteStore, correlation_window_seconds: int = 300) -> None:
+    def __init__(self, store: IncidentStore, correlation_window_seconds: int = 300) -> None:
         self.store = store
         self.correlation_window_seconds = correlation_window_seconds
 

@@ -14,7 +14,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt \
-    && pip uninstall -y pip setuptools wheel
+    && pip uninstall -y pip setuptools wheel \
+    && rm -rf /usr/local/lib/python*/ensurepip \
+        /usr/local/lib/python*/site-packages/pip* \
+        /usr/local/lib/python*/site-packages/setuptools* \
+        /usr/local/lib/python*/site-packages/wheel*
 
 COPY --chown=appuser:appuser app.py .
 

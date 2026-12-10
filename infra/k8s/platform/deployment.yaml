@@ -19,6 +19,8 @@ spec:
         app: incident-platform
     spec:
       serviceAccountName: default
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 35
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

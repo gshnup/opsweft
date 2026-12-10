@@ -53,3 +53,11 @@ app: {{ include "incident-platform.name" . }}
 {{- printf "%s-data" (include "incident-platform.fullname" .) -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "incident-platform.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "incident-platform.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}

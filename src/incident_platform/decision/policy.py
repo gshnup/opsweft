@@ -16,7 +16,7 @@ from incident_platform.schemas import (
     RemediationDecision,
     TelemetryBundle,
 )
-from incident_platform.storage.sqlite import SQLiteStore
+from incident_platform.storage.base import IncidentStore
 
 ACTION_PLAYBOOKS: dict[ActionType, str | None] = {
     ActionType.RESTART_NGINX: "restart_nginx.yml",
@@ -41,7 +41,7 @@ class PolicyInput:
 class PolicyEngine:
     """Authoritative rule-based safety and remediation policy evaluator."""
 
-    def __init__(self, settings: Settings, store: SQLiteStore) -> None:
+    def __init__(self, settings: Settings, store: IncidentStore) -> None:
         self.settings = settings
         self.store = store
 

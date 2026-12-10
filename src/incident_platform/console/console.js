@@ -96,8 +96,10 @@
     const aiLabel = flags.llm_provider === "ollama"
       ? flags.llm_provider + " (" + flags.ollama_model + ")"
       : String(flags.llm_provider || "disabled");
+    const dbLabel = h.storage_backend === "postgres" ? "PostgreSQL" : "SQLite WAL";
+    const dbHealthy = h.db_ok !== undefined ? h.db_ok : h.sqlite_ok;
     const rows = [
-      ["SQLite WAL", h.sqlite_ok ? "healthy" : "degraded"],
+      [dbLabel, dbHealthy ? "healthy" : "degraded"],
       ["Audit Hash Chain", h.audit_chain_valid ? "verified" : "MISMATCH"],
       ["Execution Mode", flags.dry_run ? "DRY_RUN=true (safe default)" : "LIVE ANSIBLE ALLOWED"],
       ["Auto-Remediate", String(Boolean(flags.auto_remediate))],

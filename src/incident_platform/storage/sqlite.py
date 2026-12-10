@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import hmac
 import json
 import sqlite3
 import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from incident_platform.schemas import (
     ApprovalStatus,
@@ -27,206 +27,37 @@ from incident_platform.schemas import (
     TelemetryBundle,
     VerificationResult,
 )
+from incident_platform.storage.base import (
+    JobRecord,
+    compute_approval_context_hash,
+    compute_audit_hash,
+    parse_iso,
+    to_iso,
+    utc_now,
+)
+from incident_platform.storage.migrations import apply_sqlite_migrations
 
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS incidents (
-    incident_id TEXT PRIMARY KEY,
-    dedup_key TEXT NOT NULL,
-    alertname TEXT NOT NULL,
-    service TEXT NOT NULL,
-    instance TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    status TEXT NOT NULL,
-    opened_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
-    resolved_at TEXT
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_active_dedup
-ON incidents(dedup_key)
-WHERE status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED');
-
-CREATE INDEX IF NOT EXISTS idx_incidents_service_instance
-ON incidents(service, instance, status);
-
-CREATE TABLE IF NOT EXISTS alert_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    status TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    labels_json TEXT NOT NULL,
-    annotations_json TEXT NOT NULL,
-    starts_at TEXT NOT NULL,
-    received_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS telemetry_snapshots (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    prom_status TEXT NOT NULL,
-    loki_status TEXT NOT NULL,
-    metrics_json TEXT NOT NULL,
-    logs_json TEXT NOT NULL,
-    peak_error_rate REAL,
-    error_log_count INTEGER NOT NULL,
-    collected_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS diagnoses (
-    diagnosis_id TEXT PRIMARY KEY,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    provider_status TEXT NOT NULL,
-    model_name TEXT NOT NULL,
-    root_cause TEXT NOT NULL,
-    confidence TEXT NOT NULL,
-    evidence_grounded INTEGER NOT NULL,
-    confirmed_evidence_json TEXT NOT NULL,
-    unavailable_signals_json TEXT NOT NULL,
-    suggested_fix TEXT NOT NULL,
-    latency_seconds REAL NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS remediation_decisions (
-    decision_id TEXT PRIMARY KEY,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    policy_action TEXT NOT NULL,
-    execution_mode TEXT NOT NULL,
-    target_host TEXT,
-    playbook TEXT,
-    dqn_shadow_json TEXT,
-    reason TEXT NOT NULL,
-    blocked_by_safety INTEGER NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS approvals (
-    approval_id TEXT PRIMARY KEY,
-    decision_id TEXT NOT NULL REFERENCES remediation_decisions(decision_id) ON DELETE CASCADE,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    status TEXT NOT NULL,
-    requested_action TEXT NOT NULL,
-    target_host TEXT NOT NULL,
-    approval_nonce TEXT NOT NULL,
-    decided_by_principal TEXT,
-    client_ip TEXT,
-    comment TEXT,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    decided_at TEXT
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_active_approval_per_decision
-ON approvals(decision_id)
-WHERE status = 'PENDING_APPROVAL';
-
-CREATE TABLE IF NOT EXISTS remediation_executions (
-    execution_id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL UNIQUE,
-    decision_id TEXT NOT NULL REFERENCES remediation_decisions(decision_id) ON DELETE CASCADE,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    adapter TEXT NOT NULL,
-    playbook TEXT NOT NULL,
-    target_host TEXT NOT NULL,
-    dry_run INTEGER NOT NULL,
-    return_code INTEGER,
-    status TEXT NOT NULL,
-    duration_seconds REAL NOT NULL,
-    output_excerpt TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    finished_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS verification_results (
-    verification_id TEXT PRIMARY KEY,
-    execution_id TEXT NOT NULL REFERENCES remediation_executions(execution_id) ON DELETE CASCADE,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    outcome TEXT NOT NULL,
-    consecutive_passes INTEGER NOT NULL,
-    final_probe_state_json TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    verified_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS audit_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    incident_id TEXT,
-    event_type TEXT NOT NULL,
-    actor TEXT NOT NULL,
-    from_state TEXT,
-    to_state TEXT,
-    prev_event_hash TEXT NOT NULL,
-    event_hash TEXT NOT NULL,
-    details_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS job_queue (
-    job_id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL UNIQUE,
-    incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
-    job_type TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER NOT NULL DEFAULT 3,
-    last_error TEXT,
-    worker_lease_id TEXT,
-    lease_expires_at TEXT,
-    available_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_job_queue_status_avail
-ON job_queue(status, available_at);
-
-CREATE TABLE IF NOT EXISTS system_state (
-    key TEXT PRIMARY KEY,
-    value_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-"""
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
-def _iso(dt: datetime) -> str:
-    return dt.astimezone(UTC).isoformat()
-
-
-def _parse_iso(raw: str) -> datetime:
-    dt = datetime.fromisoformat(raw)
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
-
-
-@dataclass
-class JobRecord:
-    job_id: str
-    idempotency_key: str
-    incident_id: str
-    job_type: JobType
-    payload: dict[str, Any]
-    status: JobStatus
-    attempts: int
-    max_attempts: int
-    worker_lease_id: str | None
+_utc_now = utc_now
+_iso = to_iso
+_parse_iso = parse_iso
 
 
 class SQLiteStore:
     """Thread-safe, serialized-writer SQLite persistence engine using WAL mode."""
 
+    backend_name = "sqlite"
+
     def __init__(self, db_path: Path, max_attempts: int = 3) -> None:
         self.db_path = db_path
         self.max_attempts = max_attempts
         self._write_lock = threading.RLock()
-        self._async_write_lock = asyncio.Lock()
+        self._async_write_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            WeakKeyDictionary()
+        )
         self._conn: sqlite3.Connection | None = None
 
     def initialize(self) -> None:
-        """Create database parent directories, configure WAL pragmas, and apply DDL."""
+        """Create database parent directories, configure WAL pragmas, and apply migrations."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
             str(self.db_path),
@@ -240,7 +71,7 @@ class SQLiteStore:
         conn.execute("PRAGMA busy_timeout = 5000;")
         conn.execute("PRAGMA foreign_keys = ON;")
         with self._write_lock:
-            conn.executescript(SCHEMA_SQL)
+            apply_sqlite_migrations(conn)
             # Upgrade idx_active_dedup cleanly only when an older schema index lacks RECOVERED
             idx_row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_active_dedup'"
@@ -298,7 +129,12 @@ class SQLiteStore:
 
     async def run_write(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """Run a synchronous serialized write transaction safely from async handlers."""
-        async with self._async_write_lock:
+        loop = asyncio.get_running_loop()
+        lock = self._async_write_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._async_write_locks[loop] = lock
+        async with lock:
             return await asyncio.to_thread(fn, *args, **kwargs)
 
     async def run_read(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -316,20 +152,9 @@ class SQLiteStore:
         created_at: str,
         prev_hash: str,
     ) -> str:
-        canonical = json.dumps(
-            {
-                "incident_id": incident_id,
-                "event_type": event_type,
-                "actor": actor,
-                "from_state": from_state,
-                "to_state": to_state,
-                "details": details,
-                "created_at": created_at,
-                "prev": prev_hash,
-            },
-            sort_keys=True,
+        return compute_audit_hash(
+            incident_id, event_type, actor, from_state, to_state, details, created_at, prev_hash
         )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def _append_audit_locked(
         self,
@@ -401,6 +226,13 @@ class SQLiteStore:
             return bool(row and row[0] == "ok")
         except sqlite3.Error:
             return False
+
+    def get_db_size_bytes(self) -> int:
+        total = 0
+        for candidate in (self.db_path, Path(f"{self.db_path}-wal"), Path(f"{self.db_path}-shm")):
+            if candidate.exists():
+                total += candidate.stat().st_size
+        return total
 
     def backup_to(self, target_path: Path) -> None:
         """Perform an online consistent SQLite backup including WAL frames."""
@@ -963,6 +795,83 @@ class SQLiteStore:
                     )
         return recovered_ids
 
+    def release_worker_leases(self, worker_lease_prefix: str) -> list[str]:
+        """Release IN_PROGRESS leases owned by this worker prefix during graceful shutdown."""
+        now_iso = _iso(_utc_now())
+        released: list[str] = []
+        prefix_like = f"{worker_lease_prefix}%"
+        with self.write_transaction() as c:
+            rows = c.execute(
+                "SELECT * FROM job_queue WHERE status = ? AND worker_lease_id LIKE ?",
+                (JobStatus.IN_PROGRESS.value, prefix_like),
+            ).fetchall()
+            for row in rows:
+                job_id = str(row["job_id"])
+                inc_id = str(row["incident_id"])
+                job_type = JobType(str(row["job_type"]))
+                next_attempts = int(row["attempts"]) + 1
+                max_attempts = int(row["max_attempts"])
+                released.append(job_id)
+                if job_type == JobType.EXECUTE or next_attempts >= max_attempts:
+                    c.execute(
+                        """
+                        UPDATE job_queue
+                        SET status = ?, attempts = ?, last_error = ?,
+                            worker_lease_id = NULL, lease_expires_at = NULL, updated_at = ?
+                        WHERE job_id = ?
+                        """,
+                        (
+                            JobStatus.DEAD_LETTER.value,
+                            next_attempts,
+                            "Graceful shutdown interrupted active job",
+                            now_iso,
+                            job_id,
+                        ),
+                    )
+                    c.execute(
+                        """
+                        UPDATE incidents SET status = ?
+                        WHERE incident_id = ? AND status NOT IN ('RESOLVED', 'ESCALATED')
+                        """,
+                        (IncidentStatus.ESCALATED.value, inc_id),
+                    )
+                    self._append_audit_locked(
+                        c,
+                        inc_id,
+                        "INTERRUPTED_EXECUTION",
+                        "graceful_shutdown",
+                        None,
+                        IncidentStatus.ESCALATED.value,
+                        {"job_id": job_id, "job_type": job_type.value},
+                    )
+                else:
+                    c.execute(
+                        """
+                        UPDATE job_queue
+                        SET status = ?, attempts = ?, last_error = ?, available_at = ?,
+                            worker_lease_id = NULL, lease_expires_at = NULL, updated_at = ?
+                        WHERE job_id = ?
+                        """,
+                        (
+                            JobStatus.PENDING.value,
+                            next_attempts,
+                            "Released cleanly during worker shutdown",
+                            now_iso,
+                            now_iso,
+                            job_id,
+                        ),
+                    )
+                    self._append_audit_locked(
+                        c,
+                        inc_id,
+                        "JOB_LEASE_RELEASED_ON_SHUTDOWN",
+                        "graceful_shutdown",
+                        None,
+                        None,
+                        {"job_id": job_id, "attempt": next_attempts},
+                    )
+        return released
+
     # ------------------------------------------------------------------ #
     # Domain Persistence Helpers (Telemetry, Diagnosis, Decision, Approvals, Execution)
     # ------------------------------------------------------------------ #
@@ -1086,6 +995,14 @@ class SQLiteStore:
         nonce = uuid.uuid4().hex
         now = _utc_now()
         exp = now + timedelta(seconds=ttl_seconds)
+        context_hash = compute_approval_context_hash(
+            decision.incident_id,
+            decision.decision_id,
+            decision.policy_action.value,
+            decision.target_host or "",
+            decision.playbook or "",
+            decision.reason,
+        )
         with self.write_transaction() as c:
             inc_row = c.execute(
                 "SELECT status FROM incidents WHERE incident_id = ?",
@@ -1101,8 +1018,8 @@ class SQLiteStore:
                 """
                 INSERT INTO approvals(
                     approval_id, decision_id, incident_id, status, requested_action,
-                    target_host, approval_nonce, expires_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    target_host, approval_nonce, context_hash, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     approval_id,
@@ -1112,6 +1029,7 @@ class SQLiteStore:
                     decision.policy_action.value,
                     decision.target_host or "",
                     nonce,
+                    context_hash,
                     _iso(exp),
                     _iso(now),
                 ),
@@ -1128,6 +1046,7 @@ class SQLiteStore:
                     "decision_id": decision.decision_id,
                     "action": decision.policy_action.value,
                     "target_host": decision.target_host,
+                    "context_hash": context_hash,
                     "expires_at": _iso(exp),
                 },
             )
@@ -1160,11 +1079,33 @@ class SQLiteStore:
             if row is None:
                 return "not_found", {}
 
+            dec_row = c.execute(
+                "SELECT * FROM remediation_decisions WHERE decision_id = ?",
+                (decision_id,),
+            ).fetchone()
+            latest_dec_row = c.execute(
+                """
+                SELECT decision_id FROM remediation_decisions
+                WHERE incident_id = ?
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (incident_id,),
+            ).fetchone()
+            inc_row = c.execute(
+                "SELECT status FROM incidents WHERE incident_id = ?",
+                (incident_id,),
+            ).fetchone()
+
             if (
                 str(row["incident_id"]) != incident_id
                 or str(row["decision_id"]) != decision_id
                 or str(row["requested_action"]) != requested_action
                 or str(row["target_host"]) != target_host
+                or dec_row is None
+                or (
+                    latest_dec_row is not None and str(latest_dec_row["decision_id"]) != decision_id
+                )
             ):
                 self._append_audit_locked(
                     c,
@@ -1176,6 +1117,28 @@ class SQLiteStore:
                     {"approval_id": approval_id, "client_ip": client_ip},
                 )
                 return "mismatch", {}
+
+            stored_ctx_hash = dict(row).get("context_hash")
+            if stored_ctx_hash:
+                expected_ctx_hash = compute_approval_context_hash(
+                    str(dec_row["incident_id"]),
+                    str(dec_row["decision_id"]),
+                    str(dec_row["policy_action"]),
+                    str(dec_row["target_host"] or ""),
+                    str(dec_row["playbook"] or ""),
+                    str(dec_row["reason"]),
+                )
+                if not hmac.compare_digest(str(stored_ctx_hash), expected_ctx_hash):
+                    self._append_audit_locked(
+                        c,
+                        incident_id,
+                        "APPROVAL_BINDING_MISMATCH",
+                        principal,
+                        None,
+                        None,
+                        {"approval_id": approval_id, "reason": "context_hash_mismatch"},
+                    )
+                    return "mismatch", {}
 
             current_status = str(row["status"])
             if current_status == ApprovalStatus.EXPIRED.value:
@@ -1214,6 +1177,13 @@ class SQLiteStore:
                     {"approval_id": approval_id},
                 )
                 return "expired", {"status": ApprovalStatus.EXPIRED.value}
+
+            if inc_row is not None and str(inc_row["status"]) in (
+                IncidentStatus.RESOLVED.value,
+                IncidentStatus.ESCALATED.value,
+                IncidentStatus.RECOVERED.value,
+            ):
+                return "conflict", {"status": str(inc_row["status"])}
 
             if decision_choice == "approve":
                 breaker_row = c.execute(
@@ -1643,6 +1613,17 @@ class SQLiteStore:
             counts[str(r["status"])] = int(r["cnt"])
         return counts
 
+    def get_oldest_pending_job_age_seconds(self) -> float:
+        with self._write_lock:
+            row = self.conn.execute(
+                "SELECT MIN(created_at) AS oldest FROM job_queue WHERE status = ?",
+                (JobStatus.PENDING.value,),
+            ).fetchone()
+        if row is None or not row["oldest"]:
+            return 0.0
+        oldest_dt = _parse_iso(str(row["oldest"]))
+        return max(0.0, (_utc_now() - oldest_dt).total_seconds())
+
     def get_incident_status_counts(self) -> dict[str, int]:
         counts = {s.value: 0 for s in IncidentStatus}
         with self._write_lock:
@@ -1782,3 +1763,92 @@ class SQLiteStore:
                 return False
             expected_prev = str(row["event_hash"])
         return True
+
+    def record_backup_status(
+        self,
+        succeeded: bool,
+        target: str,
+        actor: str,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        now_iso = _iso(now)
+        payload: dict[str, Any] = {
+            "succeeded": succeeded,
+            "target": target,
+            "actor": actor,
+            "timestamp_epoch": now.timestamp(),
+            "recorded_at": now_iso,
+            "details": details or {},
+        }
+        with self.write_transaction() as c:
+            c.execute(
+                """
+                INSERT OR REPLACE INTO system_state(key, value_json, updated_at)
+                VALUES ('last_backup', ?, ?)
+                """,
+                (json.dumps(payload), now_iso),
+            )
+            self._append_audit_locked(
+                c,
+                None,
+                "BACKUP_COMPLETED" if succeeded else "BACKUP_FAILED",
+                actor,
+                None,
+                None,
+                {"target": target, **(details or {})},
+            )
+        return payload
+
+    def get_backup_status(self) -> dict[str, Any]:
+        with self._write_lock:
+            row = self.conn.execute(
+                "SELECT value_json FROM system_state WHERE key = 'last_backup'"
+            ).fetchone()
+        if row is None:
+            return {"succeeded": False, "timestamp_epoch": 0.0, "recorded_at": None, "target": ""}
+        return dict(json.loads(str(row["value_json"])))
+
+    def revoke_token(
+        self,
+        token_id: str,
+        principal: str,
+        revoked_by: str,
+        reason: str = "operator_revoked",
+        expires_at: str | None = None,
+    ) -> None:
+        now_iso = _iso(_utc_now())
+        with self.write_transaction() as c:
+            c.execute(
+                """
+                INSERT OR REPLACE INTO revoked_tokens(
+                    token_id, principal, revoked_by, reason, expires_at, revoked_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (token_id, principal, revoked_by, reason, expires_at, now_iso),
+            )
+            self._append_audit_locked(
+                c,
+                None,
+                "OPERATOR_TOKEN_REVOKED",
+                revoked_by,
+                None,
+                None,
+                {"token_id": token_id, "principal": principal, "reason": reason},
+            )
+
+    def is_token_revoked(self, token_id: str) -> bool:
+        with self._write_lock:
+            row = self.conn.execute(
+                "SELECT token_id FROM revoked_tokens WHERE token_id = ?",
+                (token_id,),
+            ).fetchone()
+        return row is not None
+
+    def list_revoked_tokens(self) -> list[dict[str, Any]]:
+        with self._write_lock:
+            rows = self.conn.execute(
+                "SELECT token_id, principal, revoked_by, reason, expires_at, revoked_at "
+                "FROM revoked_tokens ORDER BY revoked_at DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]

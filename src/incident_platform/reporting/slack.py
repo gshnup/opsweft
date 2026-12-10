@@ -11,6 +11,7 @@ from typing import Any, Literal
 import httpx
 
 from incident_platform.observability.logging import log_event, redact_secrets
+from incident_platform.observability.metrics import SLACK_DELIVERIES_TOTAL
 from incident_platform.schemas import (
     DiagnosisOutput,
     ExecutionResult,
@@ -282,6 +283,7 @@ class SlackNotifier:
                 attempts=0,
             )
             self.delivery_history.append(res)
+            SLACK_DELIVERIES_TOTAL.labels(mode=res.mode).inc()
             return res
 
         total_attempts = 1 + self.max_retries
@@ -313,6 +315,7 @@ class SlackNotifier:
                             attempts=attempt,
                         )
                         self.delivery_history.append(res)
+                        SLACK_DELIVERIES_TOTAL.labels(mode=res.mode).inc()
                         return res
 
                     retryable = resp.status_code == 429 or resp.status_code >= 500
@@ -336,6 +339,7 @@ class SlackNotifier:
                             error=last_error,
                         )
                         self.delivery_history.append(res)
+                        SLACK_DELIVERIES_TOTAL.labels(mode=res.mode).inc()
                         return res
 
                     backoff = self.retry_backoff_seconds * (2 ** (attempt - 1))
@@ -379,6 +383,7 @@ class SlackNotifier:
                             error=last_error,
                         )
                         self.delivery_history.append(res)
+                        SLACK_DELIVERIES_TOTAL.labels(mode=res.mode).inc()
                         return res
 
                     backoff = self.retry_backoff_seconds * (2 ** (attempt - 1))
@@ -403,4 +408,5 @@ class SlackNotifier:
             error=last_error or "UnknownError",
         )
         self.delivery_history.append(res)
+        SLACK_DELIVERIES_TOTAL.labels(mode=res.mode).inc()
         return res

@@ -1,4 +1,4 @@
-﻿annotated-doc==0.0.7
+annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
 boolean.py==5.0
@@ -21,7 +21,6 @@ html5lib==1.1
 httpcore==1.0.9
 httpx==0.28.1
 idna==3.21
-# Editable Git install with no remote (incident-platform==0.1.0)
 iniconfig==2.3.1
 Jinja2==3.1.6
 license-expression==30.4.4
@@ -43,6 +42,9 @@ pip_api==0.0.35
 pip_audit==2.7.3
 pluggy==1.7.0
 prometheus_client==0.21.1
+psycopg==3.3.10
+psycopg-binary==3.3.10
+psycopg-pool==3.3.4
 py-serializable==1.1.2
 pydantic==2.10.4
 pydantic-settings==2.7.1
@@ -67,6 +69,7 @@ torch==2.15.0+cpu
 types-PyYAML==6.0.12.20241230
 typing-inspection==0.4.5
 typing_extensions==4.16.0
+tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.34.0
 webencodings==0.6.1

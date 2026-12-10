@@ -14,8 +14,27 @@ namespace:
   podSecurityStandard: restricted
 
 serviceAccount:
-  create: false
-  name: default
+  create: true
+  name: ""
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+terminationGracePeriodSeconds: 35
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+  tls: []
+  hosts:
+    - host: opsweft.internal
+      paths:
+        - path: /
+          pathType: Prefix
 
 podSecurityContext:
   runAsNonRoot: true
@@ -46,6 +65,11 @@ resources:
     memory: 512Mi
 
 probes:
+  startup:
+    path: /healthz
+    failureThreshold: 12
+    periodSeconds: 5
+    timeoutSeconds: 3
   liveness:
     path: /healthz
     initialDelaySeconds: 10
@@ -56,6 +80,27 @@ probes:
     initialDelaySeconds: 5
     periodSeconds: 10
     timeoutSeconds: 3
+
+postgresql:
+  enabled: false
+  image:
+    repository: postgres
+    tag: "16-alpine"
+    pullPolicy: IfNotPresent
+  database: opsweft
+  username: opsweft
+  password: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  persistence:
+    accessMode: ReadWriteOnce
+    size: 5Gi
+    storageClassName: ""
 
 persistence:
   enabled: true
@@ -89,6 +134,7 @@ secrets:
   webhookAuthToken: ""
   operatorTokensJson: "{}"
   slackWebhookUrl: ""
+  databaseUrl: ""
 
 networkPolicy:
   enabled: true
@@ -97,6 +143,7 @@ networkPolicy:
   lokiPort: 3100
   allowSameNamespaceIngress: true
   allowAnyIngressToAppPort: false
+  externalPostgresCidrs: []
   extraEgress: []
 
 prometheus:

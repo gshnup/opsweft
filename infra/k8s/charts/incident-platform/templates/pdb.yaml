@@ -1,0 +1,14 @@
+{{- if or .Values.podDisruptionBudget.enabled (gt (int .Values.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "incident-platform.fullname" . }}
+  namespace: {{ include "incident-platform.namespace" . }}
+  labels:
+    {{- include "incident-platform.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "incident-platform.selectorLabels" . | nindent 6 }}
+{{- end }}
