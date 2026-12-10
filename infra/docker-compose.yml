@@ -10,7 +10,8 @@ services:
       com.opsweft.product: "OpsWeft"
       com.opsweft.component: "control-plane"
     env_file:
-      - ../.env
+      - path: ../.env
+        required: false
     environment:
       APP_ENV: development
       SQLITE_DB_PATH: /data/incident_platform.db
