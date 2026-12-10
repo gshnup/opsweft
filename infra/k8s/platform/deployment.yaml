@@ -38,9 +38,14 @@ spec:
                 name: incident-platform-config
             - secretRef:
                 name: incident-platform-secrets
+          env:
+            - name: HOME
+              value: "/tmp"
+            - name: ANSIBLE_LOCAL_TEMP
+              value: "/tmp/.ansible/tmp"
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           livenessProbe:
@@ -68,6 +73,8 @@ spec:
             - name: profiles
               mountPath: /app/config
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -75,3 +82,5 @@ spec:
         - name: profiles
           configMap:
             name: incident-platform-profiles
+        - name: tmp
+          emptyDir: {}

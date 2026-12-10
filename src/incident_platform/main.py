@@ -36,6 +36,10 @@ def create_app(
     rate_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.RATE_LIMIT_PER_MINUTE, window_seconds=60.0
     )
+    auth_fail_limiter = SlidingWindowRateLimiter(
+        max_requests=max(5, min(cfg.RATE_LIMIT_PER_MINUTE, 30)),
+        window_seconds=60.0,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -88,6 +92,7 @@ def create_app(
     app.state.store = store
     app.state.correlator = correlator
     app.state.rate_limiter = rate_limiter
+    app.state.auth_fail_limiter = auth_fail_limiter
     app.state.custom_processor = None
     app.state.notifier = None
     app.include_router(build_router())

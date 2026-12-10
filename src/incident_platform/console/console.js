@@ -46,9 +46,26 @@
     const resp = await fetch(path, Object.assign({}, opts, { headers: headers }));
     const data = await resp.json().catch(function () { return {}; });
     if (!resp.ok) {
-      throw new Error(data.detail || "HTTP " + resp.status);
+      const err = new Error(data.detail || "HTTP " + resp.status);
+      err.status = resp.status;
+      throw err;
     }
     return data;
+  }
+
+  function resetConsoleViews() {
+    authToken = "";
+    selectedIncidentId = null;
+    refreshBtn.disabled = true;
+    resetBreakerBtn.className = "btn-danger hidden";
+    selectedIdEl.textContent = "None selected";
+    healthSummary.textContent = "Connect with an operator token to inspect state.";
+    incidentCountsEl.textContent = "—";
+    queueCountsEl.textContent = "—";
+    approvalCountEl.textContent = "0";
+    approvalsListEl.textContent = "Connect to view pending approvals.";
+    incidentsListEl.textContent = "Connect to load incidents.";
+    incidentDetailEl.textContent = "Select an incident to inspect telemetry, grounded AI synthesis, deterministic policy decision, remediation history, recovery verification, and hash-chained audit trail.";
   }
 
   function statusClass(val) {
@@ -76,12 +93,15 @@
     const h = overview.health || {};
     const flags = overview.runtime_flags || {};
     const breakerOpen = Boolean(h.circuit_breaker && h.circuit_breaker.open);
+    const aiLabel = flags.llm_provider === "ollama"
+      ? flags.llm_provider + " (" + flags.ollama_model + ")"
+      : String(flags.llm_provider || "disabled");
     const rows = [
       ["SQLite WAL", h.sqlite_ok ? "healthy" : "degraded"],
       ["Audit Hash Chain", h.audit_chain_valid ? "verified" : "MISMATCH"],
       ["Execution Mode", flags.dry_run ? "DRY_RUN=true (safe default)" : "LIVE ANSIBLE ALLOWED"],
       ["Auto-Remediate", String(Boolean(flags.auto_remediate))],
-      ["AI Provider", flags.llm_provider + " (" + flags.ollama_model + ")"],
+      ["AI Provider", aiLabel],
       ["Slack Delivery", flags.slack_live ? "live_slack" : "disabled / console fallback"],
       ["DQN Mode", flags.dqn_mode || "disabled"],
       ["Circuit Breaker", breakerOpen ? "OPEN (blocked)" : "closed"],
@@ -145,11 +165,12 @@
       tr.appendChild(makeEl("td", "", (item.service || "") + " / " + item.target_host));
       tr.appendChild(makeEl("td", "mono", item.requested_action));
       tr.appendChild(makeEl("td", "mono", item.decision_reason || "POLICY_GATE"));
-      tr.appendChild(makeEl("td", "mono", item.expires_at));
+      tr.appendChild(makeEl("td", "mono", item.expires_at + (item.is_expired ? " (EXPIRED)" : "")));
 
       const tdAct = makeEl("td", "action-group");
-      const approveBtn = makeEl("button", "btn-primary", "Approve");
+      const approveBtn = makeEl("button", "btn-primary", item.is_expired ? "Expired" : "Approve");
       approveBtn.type = "button";
+      approveBtn.disabled = Boolean(item.is_expired);
       approveBtn.addEventListener("click", function () { submitDecision(item, "approve"); });
       const rejectBtn = makeEl("button", "btn-secondary", "Reject");
       rejectBtn.type = "button";
@@ -211,13 +232,36 @@
       tel.appendChild(makeEl("p", "muted", "No telemetry snapshot recorded yet."));
     } else {
       const snap = detail.telemetry_snapshots[detail.telemetry_snapshots.length - 1];
-      const bundle = JSON.parse(snap.payload_json || "{}");
+      let metricsMap = {};
+      let logsObj = {};
+      try { metricsMap = JSON.parse(snap.metrics_json || "{}"); } catch (_) { metricsMap = {}; }
+      try { logsObj = JSON.parse(snap.logs_json || "{}"); } catch (_) { logsObj = {}; }
       tel.appendChild(makeEl("div", "kv-row mono", "Prometheus: " + snap.prom_status + " | Loki: " + snap.loki_status));
-      if (bundle.peak_error_rate !== null && bundle.peak_error_rate !== undefined) {
-        tel.appendChild(makeEl("div", "kv-row mono", "Peak error rate: " + bundle.peak_error_rate));
+      if (snap.peak_error_rate !== null && snap.peak_error_rate !== undefined) {
+        tel.appendChild(makeEl("div", "kv-row mono", "Peak error rate: " + snap.peak_error_rate));
       }
-      if (bundle.unavailable_signals && bundle.unavailable_signals.length) {
-        tel.appendChild(makeEl("div", "kv-row muted", "Unavailable signals: " + bundle.unavailable_signals.join("; ")));
+      if (snap.error_log_count !== null && snap.error_log_count !== undefined && snap.loki_status === "OK") {
+        const topErr = logsObj.most_frequent_error ? " | top: " + logsObj.most_frequent_error : "";
+        tel.appendChild(makeEl("div", "kv-row mono", "Error logs: " + snap.error_log_count + topErr));
+      }
+      const metricSummary = [];
+      const missingSignals = [];
+      Object.entries(metricsMap).forEach(function (kv) {
+        const pt = kv[1] || {};
+        if (pt.status === "OK" && pt.value !== null && pt.value !== undefined) {
+          metricSummary.push(kv[0] + "=" + pt.value);
+        } else {
+          missingSignals.push("metric:" + kv[0] + ":" + (pt.status || "UNKNOWN"));
+        }
+      });
+      if (logsObj.status && logsObj.status !== "OK") {
+        missingSignals.push("logs:" + logsObj.status);
+      }
+      if (metricSummary.length) {
+        tel.appendChild(makeEl("div", "kv-row mono", "Metrics: " + metricSummary.join(", ")));
+      }
+      if (missingSignals.length) {
+        tel.appendChild(makeEl("div", "kv-row muted", "Unavailable/non-OK signals: " + missingSignals.join("; ")));
       }
     }
 
@@ -232,6 +276,11 @@
       tags.appendChild(makeEl("span", "pill", "Grounded: " + Boolean(d.evidence_grounded)));
       ai.appendChild(tags);
       ai.appendChild(makeEl("p", "", d.root_cause));
+      let confEv = [];
+      try { confEv = JSON.parse(d.confirmed_evidence_json || "[]"); } catch (_) { confEv = []; }
+      if (Array.isArray(confEv) && confEv.length) {
+        ai.appendChild(makeEl("div", "kv-row mono muted", "Confirmed evidence: " + confEv.join("; ")));
+      }
     }
 
     const decBlock = appendBlock(incidentDetailEl, "Deterministic Policy Decision");
@@ -289,6 +338,9 @@
         await loadIncidentDetail(selectedIncidentId);
       }
     } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        resetConsoleViews();
+      }
       showBanner("Authentication or API query failed: " + err.message, true);
     }
   }

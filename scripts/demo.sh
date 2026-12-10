@@ -42,6 +42,16 @@ PY
 OP_TOKEN="$("${PY_BIN}" -c "import json; print(next(iter(json.loads(open('.secrets/operator_tokens.json', encoding='utf-8').read()).keys())))")"
 export OP_TOKEN
 
+BEFORE_STATE="$("${PY_BIN}" - <<'PY'
+import json, os, urllib.request
+headers = {"Authorization": f"Bearer {os.environ['OP_TOKEN']}"}
+req = urllib.request.Request("http://127.0.0.1:8000/api/v1/incidents?limit=200", headers=headers)
+items = json.loads(urllib.request.urlopen(req, timeout=5).read()).get("items", [])
+print(json.dumps({x["incident_id"]: str(x.get("last_seen_at") or "") for x in items}))
+PY
+)"
+export BEFORE_STATE
+
 echo "Triggering synthetic PaymentService outage (/crash x 35)..."
 for _ in $(seq 1 35); do
   curl -s -o /dev/null http://127.0.0.1:8088/crash || true
@@ -56,13 +66,18 @@ def get_json(url):
     req = urllib.request.Request(url, headers=headers)
     return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
-before = {x["incident_id"] for x in get_json("http://127.0.0.1:8000/api/v1/incidents?limit=200").get("items", [])}
+before = json.loads(os.environ.get("BEFORE_STATE", "{}"))
 inc_id = None
 deadline = time.time() + 120
 while time.time() < deadline:
     for item in get_json("http://127.0.0.1:8000/api/v1/incidents?limit=50").get("items", []):
-        if item["incident_id"] not in before:
-            inc_id = item["incident_id"]
+        iid = item["incident_id"]
+        if iid not in before or (
+            item.get("alertname") == "PaymentServiceHighErrorRate"
+            and str(item.get("last_seen_at") or "") != before[iid]
+            and item.get("status") not in {"RESOLVED", "ESCALATED", "RECOVERED"}
+        ):
+            inc_id = iid
             break
     if inc_id:
         break

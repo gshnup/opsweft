@@ -124,6 +124,8 @@ class Settings(BaseSettings):
 
         if self.APP_ENV == "production" and not self.WEBHOOK_AUTH_TOKEN.get_secret_value():
             raise ValueError("WEBHOOK_AUTH_TOKEN is mandatory when APP_ENV=production")
+        if self.APP_ENV == "production" and not self.operator_tokens_map:
+            raise ValueError("OPERATOR_TOKENS_JSON is mandatory when APP_ENV=production")
 
         slack_url = self.SLACK_WEBHOOK_URL.get_secret_value().strip()
         if self.SLACK_ENABLED:

@@ -134,6 +134,26 @@ class IncidentOrchestrator:
         if inc["status"] in (IncidentStatus.RESOLVED.value, IncidentStatus.ESCALATED.value):
             return
 
+        breaker = self.store.get_circuit_breaker_state()
+        if breaker.get("open"):
+            await self.store.run_write(
+                self.store.update_incident_status,
+                incident_id,
+                IncidentStatus.ESCALATED,
+                "circuit_breaker",
+                {"reason": "BLOCK_CIRCUIT_BREAKER_OPEN"},
+            )
+            await self.notifier.notify(
+                event_type="INCIDENT_ESCALATED",
+                incident_id=incident_id,
+                alertname=str(inc["alertname"]),
+                service=str(inc["service"]),
+                instance=str(inc["instance"]),
+                severity=str(inc["severity"]),
+                note="Execution blocked because global circuit breaker is open.",
+            )
+            return
+
         alertname = str(inc["alertname"])
         service = str(inc["service"])
         instance = str(inc["instance"])
@@ -244,6 +264,12 @@ class IncidentOrchestrator:
         )
 
         if decision.execution_mode == ExecutionMode.SUPPRESSED:
+            latest_before_sup = self.store.get_incident_detail(incident_id)
+            if latest_before_sup is None or latest_before_sup["incident"]["status"] in (
+                IncidentStatus.RESOLVED.value,
+                IncidentStatus.ESCALATED.value,
+            ):
+                return
             next_state = (
                 IncidentStatus.ESCALATED
                 if (
@@ -273,6 +299,12 @@ class IncidentOrchestrator:
             return
 
         if decision.execution_mode == ExecutionMode.DRY_RUN:
+            latest_before_dry = self.store.get_incident_detail(incident_id)
+            if latest_before_dry is None or latest_before_dry["incident"]["status"] in (
+                IncidentStatus.RESOLVED.value,
+                IncidentStatus.ESCALATED.value,
+            ):
+                return
             exec_req = ExecutionRequest(
                 execution_id=f"exec-{uuid.uuid4().hex[:12]}",
                 idempotency_key=f"dryrun:{decision.decision_id}:{decision.target_host}",
@@ -377,6 +409,26 @@ class IncidentOrchestrator:
         if inc["status"] in (IncidentStatus.RESOLVED.value, IncidentStatus.ESCALATED.value):
             return
 
+        breaker = self.store.get_circuit_breaker_state()
+        if breaker.get("open"):
+            await self.store.run_write(
+                self.store.update_incident_status,
+                incident_id,
+                IncidentStatus.ESCALATED,
+                "circuit_breaker",
+                {"reason": "BLOCK_CIRCUIT_BREAKER_OPEN"},
+            )
+            await self.notifier.notify(
+                event_type="INCIDENT_ESCALATED",
+                incident_id=incident_id,
+                alertname=str(inc["alertname"]),
+                service=str(inc["service"]),
+                instance=str(inc["instance"]),
+                severity=str(inc["severity"]),
+                note="Execution blocked because global circuit breaker is open.",
+            )
+            return
+
         decision_id = str(payload["decision_id"])
         action = ActionType(str(payload["action"]))
         playbook = str(payload["playbook"])
@@ -412,6 +464,13 @@ class IncidentOrchestrator:
             res,
             started_at,
         )
+
+        post_exec_detail = self.store.get_incident_detail(incident_id)
+        if post_exec_detail is None or post_exec_detail["incident"]["status"] in (
+            IncidentStatus.RESOLVED.value,
+            IncidentStatus.ESCALATED.value,
+        ):
+            return
 
         if not res.success:
             breaker = await self.store.run_write(
@@ -475,13 +534,20 @@ class IncidentOrchestrator:
         if detail is None:
             return
         inc = detail["incident"]
-        if inc["status"] == IncidentStatus.RESOLVED.value:
+        if inc["status"] in (IncidentStatus.RESOLVED.value, IncidentStatus.ESCALATED.value):
             return
 
         execution_id = str(payload["execution_id"])
         profile = self.profiles.resolve(str(inc["service"]), str(inc["instance"]))
         ver_res = await self.verifier.verify(incident_id, execution_id, profile)
         await self.store.run_write(self.store.save_verification_result, ver_res)
+
+        post_ver_detail = self.store.get_incident_detail(incident_id)
+        if post_ver_detail is None or post_ver_detail["incident"]["status"] in (
+            IncidentStatus.RESOLVED.value,
+            IncidentStatus.ESCALATED.value,
+        ):
+            return
 
         if ver_res.outcome == VerificationOutcome.VERIFIED_RECOVERED:
             breaker = await self.store.run_write(

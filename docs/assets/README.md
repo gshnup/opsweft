@@ -21,7 +21,7 @@ No fabricated screenshots or synthetic dashboard renders exist in this repositor
 | Prometheus Scrape Targets | [prometheus-targets-up.png](./prometheus-targets-up.png) | All 4 Compose targets (`blackbox-http`, `incident-platform`, `paymentservice`, `prometheus`) reporting `1 / 1 up` |
 | Prometheus Alert Evaluation | [prometheus-alert-firing.png](./prometheus-alert-firing.png) | `incident-platform-rules` evaluating `WebHttpProbeFailed` in `FIRING (1)` state alongside `PaymentServiceHighErrorRate` and `HighCPUUsage` |
 | Alertmanager Delivery Group | [alertmanager-alert-firing.png](./alertmanager-alert-firing.png) | Alertmanager `incident-platform-webhook` receiver holding `WebHttpProbeFailed` (`instance="http://mock-web-target/"`, `severity="critical"`) |
-| Grafana Operations Dashboard | [grafana-operations-recovery.png](./grafana-operations-recovery.png) | Genuine 6-panel Grafana view captured after outage & verified recovery showing Blackbox availability drop/recovery, webhook outcomes, queue depth, ACK p95 latency, Ansible/dry-run/verification outcomes, and `paymentservice` error spike/recovery |
+| Grafana Operations Dashboard | [grafana-operations-recovery.png](./grafana-operations-recovery.png) | Genuine 6-panel Phase 9 Grafana capture (`OpsWeft — Incident Intelligence & Verification Overview`) showing all scrape targets up, severity vs. lifecycle counts, webhook ingestion & queue depth, ACK/LLM p95 latency, AI confidence vs. policy decisions, and `DRY_RUN` + `paymentservice` 5xx recovery |
 
 ---
 

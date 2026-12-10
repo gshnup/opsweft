@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -220,8 +221,8 @@ class SlackNotifier:
         self.max_retries = max(0, max_retries)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
         self.transport = transport
-        self.fallback_events: list[dict[str, Any]] = []
-        self.delivery_history: list[NotificationResult] = []
+        self.fallback_events: deque[dict[str, Any]] = deque(maxlen=500)
+        self.delivery_history: deque[NotificationResult] = deque(maxlen=500)
 
     def _sanitize_error_text(self, raw: str) -> str:
         masked = raw

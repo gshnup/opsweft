@@ -19,8 +19,17 @@ _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         r"\1[REDACTED]",
     ),
     (
-        re.compile(r"(authorization['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+", re.IGNORECASE),
-        r"\1[REDACTED]",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+        ),
+        "[REDACTED_PRIVATE_KEY]",
+    ),
+    (
+        re.compile(
+            r'(["\']?(?:token|secret|password|api_key|webhook_url|authorization)["\']?\s*[:=]\s*["\'])[^"\']+(["\'])',
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]\2",
     ),
     (
         re.compile(r"((?:token|secret|password|api_key)\s*[:=]\s*)[^\s,;'\"]+", re.IGNORECASE),

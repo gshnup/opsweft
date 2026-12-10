@@ -9,7 +9,7 @@ User=incident
 Group=incident
 WorkingDirectory=/opt/incident-platform
 EnvironmentFile=/etc/incident-platform/env
-ExecStart=/opt/incident-platform/.venv/bin/uvicorn incident_platform.main:app --host 0.0.0.0 --port 8000
+ExecStart=/opt/incident-platform-venv/bin/uvicorn incident_platform.main:app --host 0.0.0.0 --port 8000
 Restart=on-failure
 RestartSec=5s
 

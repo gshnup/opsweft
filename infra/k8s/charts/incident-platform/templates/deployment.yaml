@@ -39,8 +39,12 @@ spec:
                 name: {{ include "incident-platform.fullname" . }}-config
             - secretRef:
                 name: {{ include "incident-platform.secretName" . }}
-          {{- if .Values.extraEnv }}
           env:
+            - name: HOME
+              value: "/tmp"
+            - name: ANSIBLE_LOCAL_TEMP
+              value: "/tmp/.ansible/tmp"
+          {{- if .Values.extraEnv }}
             {{- toYaml .Values.extraEnv | nindent 12 }}
           {{- end }}
           securityContext:
@@ -69,6 +73,8 @@ spec:
             - name: profiles
               mountPath: /app/config
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         {{- if .Values.persistence.enabled }}
         - name: data
@@ -78,3 +84,5 @@ spec:
         - name: profiles
           configMap:
             name: {{ include "incident-platform.fullname" . }}-profiles
+        - name: tmp
+          emptyDir: {}

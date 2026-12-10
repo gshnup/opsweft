@@ -11,7 +11,8 @@ RUN python -m venv /opt/venv
 
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']))" > /tmp/deps.txt \
-    && /opt/venv/bin/pip install setuptools wheel -r /tmp/deps.txt \
+    && /opt/venv/bin/pip install --upgrade "pip>=26.3" "setuptools>=83.0.0" wheel \
+    && /opt/venv/bin/pip install -r /tmp/deps.txt \
     && rm -f /tmp/deps.txt
 
 COPY README.md ./
@@ -24,16 +25,24 @@ FROM python:3.12-slim AS runtime
 
 ARG INSTALL_ANSIBLE=false
 
-RUN apt-get update \
+ENV PIP_DEFAULT_TIMEOUT=180 \
+    PIP_RETRIES=15
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/* \
+    && python -m pip install --upgrade "pip>=26.3" "setuptools>=83.0.0" \
     && useradd --create-home --uid 10001 appuser
 
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 RUN if [ "$INSTALL_ANSIBLE" = "true" ]; then \
         /opt/venv/bin/pip install --no-cache-dir "ansible-core>=2.17,<2.19"; \
-    fi
+    fi \
+    && /opt/venv/bin/pip uninstall -y pip setuptools wheel \
+    && python -m pip uninstall -y pip setuptools wheel
 
 COPY --chown=root:root config ./config
 COPY --chown=root:root ml/models ./ml/models

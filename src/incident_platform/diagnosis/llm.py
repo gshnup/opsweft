@@ -149,7 +149,12 @@ def _build_safe_prompt_context(alert_meta: dict[str, Any], bundle: TelemetryBund
         "most_frequent_error": bundle.logs.most_frequent_error,
         "recent_error_logs": [entry.line for entry in bundle.logs.entries[:10]],
     }
-    return json.dumps(ctx, indent=2)
+    # Escape closing XML-like sequence inside JSON strings so untrusted data cannot break delimiters
+    return (
+        json.dumps(ctx, indent=2)
+        .replace("</", r"<\/")
+        .replace("<telemetry_data", r"\u003ctelemetry_data")
+    )
 
 
 class OllamaInvestigator:

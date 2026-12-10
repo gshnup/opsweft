@@ -79,4 +79,8 @@ docker compose --env-file .env.example -f infra/docker-compose.yml config -q
 .\.tools\terraform.exe -chdir=infra/terraform validate -no-color
 .\.tools\terraform.exe -chdir=infra/terraform test -no-color
 .\.tools\trivy.exe config --exit-code 1 infra/terraform
+.\.tools\trivy.exe config --severity HIGH,CRITICAL --exit-code 1 infra/k8s
+.\.tools\act.exe --secret-file NUL --dryrun -P ubuntu-latest=catthehacker/ubuntu:act-latest
 ```
+
+> Note: `pip-audit --skip-editable` does not audit editable local packages or custom-index wheels such as `torch+cpu`; pair dependency audits with `trivy image --ignore-unfixed --scanners vuln` against built container images. Pass `--secret-file NUL` (Windows) or `--secret-file /dev/null` (Linux/WSL) to `act` because `.secrets/` is a local secret directory, not a dotenv file.

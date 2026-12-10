@@ -26,6 +26,21 @@ class SlidingWindowRateLimiter:
         for key in stale_keys:
             del self._buckets[key]
 
+    def is_limited(self, client_key: str) -> bool:
+        """Check whether client_key has already reached max_requests without recording."""
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._buckets.get(client_key)
+            if q is None:
+                return False
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if not q:
+                del self._buckets[client_key]
+                return False
+            return len(q) >= self.max_requests
+
     def allow(self, client_key: str) -> bool:
         now = time.monotonic()
         cutoff = now - self.window_seconds

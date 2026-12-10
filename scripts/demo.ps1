@@ -87,7 +87,12 @@ try {
     $opToken = ($opJson.PSObject.Properties | Select-Object -First 1).Name
     $opHeaders = @{ Authorization = "Bearer $opToken" }
 
-    $beforeIds = @((Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/incidents?limit=200" -Headers $opHeaders).items | ForEach-Object { $_.incident_id })
+    $expectedAlert = if ($Scenario -eq "paymentservice") { "PaymentServiceHighErrorRate" } else { "WebHttpProbeFailed" }
+    $beforeItems = @((Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/incidents?limit=200" -Headers $opHeaders).items)
+    $beforeById = @{}
+    foreach ($it in $beforeItems) {
+        $beforeById[$it.incident_id] = [string]$it.last_seen_at
+    }
 
     if ($Scenario -eq "paymentservice") {
         Write-Host "Triggering synthetic PaymentService outage (/crash x 35 -> HTTP 500s)..." -ForegroundColor Yellow
@@ -107,7 +112,10 @@ try {
     $targetIncidentId = $null
     while ((Get-Date) -lt $incDeadline) {
         $items = (Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/incidents?limit=50" -Headers $opHeaders).items
-        $newItem = $items | Where-Object { $beforeIds -notcontains $_.incident_id } | Select-Object -First 1
+        $newItem = $items | Where-Object {
+            (-not $beforeById.ContainsKey($_.incident_id)) -or
+            ($_.alertname -eq $expectedAlert -and [string]$_.last_seen_at -ne $beforeById[$_.incident_id] -and $_.status -notin @("RESOLVED", "ESCALATED", "RECOVERED"))
+        } | Select-Object -First 1
         if ($newItem) {
             $targetIncidentId = $newItem.incident_id
             break

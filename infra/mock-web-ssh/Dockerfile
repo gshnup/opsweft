@@ -1,6 +1,7 @@
 FROM debian:bookworm-slim
 
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         nginx \
         openssh-server \
@@ -38,5 +39,8 @@ RUN sed -i 's/\r$//' /usr/bin/systemctl /usr/local/bin/entrypoint.sh \
     && chmod 0755 /usr/bin/systemctl /usr/local/bin/entrypoint.sh
 
 EXPOSE 22 80
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/', timeout=2)" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

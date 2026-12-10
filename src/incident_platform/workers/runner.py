@@ -102,9 +102,20 @@ class DurableWorkerPool:
 
     async def _worker_loop(self, worker_id: str) -> None:
         while not self._stop_event.is_set():
-            job = await self.store.run_write(
-                self.store.claim_next_job, worker_id, self.lease_seconds
-            )
+            try:
+                job = await self.store.run_write(
+                    self.store.claim_next_job, worker_id, self.lease_seconds
+                )
+            except Exception as exc:  # noqa: BLE001
+                log_event(
+                    logger,
+                    "error",
+                    "Worker failed claiming next job",
+                    worker_id=worker_id,
+                    error=str(exc),
+                )
+                await asyncio.sleep(self.poll_interval_seconds)
+                continue
             if job is None:
                 self._wake_event.clear()
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -151,9 +162,19 @@ class DurableWorkerPool:
         interval = max(1.0, min(30.0, self.lease_seconds / 3.0))
         while not self._stop_event.is_set():
             await asyncio.sleep(interval)
-            await self.store.run_write(
-                self.store.renew_job_lease, job_id, worker_id, self.lease_seconds
-            )
+            try:
+                await self.store.run_write(
+                    self.store.renew_job_lease, job_id, worker_id, self.lease_seconds
+                )
+            except Exception as exc:  # noqa: BLE001
+                log_event(
+                    logger,
+                    "warning",
+                    "Failed renewing worker job lease",
+                    job_id=job_id,
+                    worker_id=worker_id,
+                    error=str(exc),
+                )
 
     async def _lease_sweeper_loop(self) -> None:
         while not self._stop_event.is_set():

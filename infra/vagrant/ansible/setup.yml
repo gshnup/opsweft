@@ -147,10 +147,10 @@
         executable: /bin/bash
       changed_when: false
 
-    - name: Create Python venv and install incident-platform package
+    - name: Create Python venv outside synced host folder and install incident-platform package
       ansible.builtin.pip:
         name: /opt/incident-platform
-        virtualenv: /opt/incident-platform/.venv
+        virtualenv: /opt/incident-platform-venv
         virtualenv_command: python3 -m venv
 
     - name: Install Prometheus configuration

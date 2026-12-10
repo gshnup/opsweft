@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 from pathlib import Path
 from typing import Any, cast
@@ -85,7 +86,7 @@ class DQNScorer:
             return
 
         actual_digest = compute_sha256(self.model_path)
-        if actual_digest != self.trusted_sha256:
+        if not hmac.compare_digest(actual_digest, self.trusted_sha256):
             self._disable_reason = "sha256_mismatch"
             log_event(
                 logger,

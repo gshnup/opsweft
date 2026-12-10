@@ -78,6 +78,8 @@ def test_operator_console_approvals_overview_and_metrics_sync(tmp_path: Path) ->
         assert "OpsWeft Operator Console" in html.text
         assert "Content-Security-Policy" in html.headers
         assert "script-src 'self'" in html.headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in html.headers["Content-Security-Policy"]
+        assert html.headers.get("Referrer-Policy") == "no-referrer"
 
         for asset_name, mime_prefix in (
             ("console.css", "text/css"),
@@ -89,6 +91,8 @@ def test_operator_console_approvals_overview_and_metrics_sync(tmp_path: Path) ->
             assert r_asset.headers["content-type"].startswith(mime_prefix)
             if asset_name == "console.js":
                 assert "provider_status" in r_asset.text
+                assert "metrics_json" in r_asset.text
+                assert "payload_json" not in r_asset.text
 
         assert client.get("/console/assets/../../etc/passwd").status_code == 404
         assert client.get("/console/assets/unknown.txt").status_code == 404

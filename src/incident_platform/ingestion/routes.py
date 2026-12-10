@@ -42,10 +42,12 @@ logger = logging.getLogger("incident_platform.ingestion")
 
 _CONSOLE_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'"
+        "default-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; "
+        "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
 }
 
 _CONSOLE_ASSETS: dict[str, tuple[str, str]] = {
@@ -87,9 +89,26 @@ def require_webhook_auth(request: Request) -> None:
 def require_operator_principal(request: Request) -> str:
     """Resolve authenticated operator principal from scoped token (`approvals:decide`)."""
     settings: Settings = request.app.state.settings
-    token = _extract_bearer_token(request)
+    auth_fail_limiter: SlidingWindowRateLimiter | None = getattr(
+        request.app.state, "auth_fail_limiter", None
+    )
+    client_host = request.client.host if request.client else "unknown"
+    fail_key = f"op-auth:{client_host}"
+    if auth_fail_limiter is not None and auth_fail_limiter.is_limited(fail_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed operator authentication attempts",
+        )
+    try:
+        token = _extract_bearer_token(request)
+    except HTTPException:
+        if auth_fail_limiter is not None:
+            auth_fail_limiter.allow(fail_key)
+        raise
     principal = settings.resolve_operator_principal(token)
     if principal is None:
+        if auth_fail_limiter is not None:
+            auth_fail_limiter.allow(fail_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Operator credentials required for this operation",
@@ -169,8 +188,14 @@ def build_router() -> APIRouter:
     async def readyz(request: Request) -> Response:
         store: SQLiteStore = request.app.state.store
         settings: Settings = request.app.state.settings
-        db_ok = store.check_health()
-        breaker = store.get_circuit_breaker_state()
+
+        def _read_ready() -> tuple[bool, dict[str, Any], dict[str, int]]:
+            ok = store.check_health()
+            br = store.get_circuit_breaker_state() if ok else {}
+            qc = store.get_queue_counts() if ok else {}
+            return ok, br, qc
+
+        db_ok, breaker, queue_counts = await store.run_read(_read_ready)
         CIRCUIT_BREAKER_OPEN.set(1 if breaker.get("open") else 0)
         payload = {
             "product": "OpsWeft",
@@ -180,7 +205,7 @@ def build_router() -> APIRouter:
             "slack_live": settings.live_slack_active,
             "dqn_mode": settings.DQN_MODE,
             "circuit_breaker_open": bool(breaker.get("open")),
-            "queue_counts": store.get_queue_counts() if db_ok else {},
+            "queue_counts": queue_counts,
         }
         return JSONResponse(
             content=payload,
@@ -190,9 +215,13 @@ def build_router() -> APIRouter:
     @router.get("/metrics")
     async def metrics(request: Request) -> Response:
         store: SQLiteStore = request.app.state.store
-        if store.check_health():
-            sync_store_metrics(store)
-        data, content_type = render_prometheus_metrics()
+
+        def _sync_and_render() -> tuple[bytes, str]:
+            if store.check_health():
+                sync_store_metrics(store)
+            return render_prometheus_metrics()
+
+        data, content_type = await store.run_read(_sync_and_render)
         return Response(content=data, media_type=content_type)
 
     @router.post(
@@ -271,7 +300,9 @@ def build_router() -> APIRouter:
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         store: SQLiteStore = request.app.state.store
-        rows = store.list_incidents(status=incident_status, limit=limit, offset=offset)
+        rows = await store.run_read(
+            store.list_incidents, status=incident_status, limit=limit, offset=offset
+        )
         return {"items": rows, "count": len(rows)}
 
     @router.get(
@@ -280,13 +311,13 @@ def build_router() -> APIRouter:
     )
     async def get_incident(request: Request, incident_id: str) -> dict[str, Any]:
         store: SQLiteStore = request.app.state.store
-        detail = store.get_incident_detail(incident_id)
+        detail = await store.run_read(store.get_incident_detail, incident_id)
         if detail is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Incident not found",
             )
-        return detail
+        return dict(detail)
 
     @router.get(
         "/api/v1/approvals",
@@ -299,7 +330,9 @@ def build_router() -> APIRouter:
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         store: SQLiteStore = request.app.state.store
-        rows = store.list_approvals(status=approval_status, limit=limit, offset=offset)
+        rows = await store.run_read(
+            store.list_approvals, status=approval_status, limit=limit, offset=offset
+        )
         return {"items": rows, "count": len(rows)}
 
     @router.get(
@@ -309,14 +342,30 @@ def build_router() -> APIRouter:
     async def system_overview(request: Request) -> dict[str, Any]:
         store: SQLiteStore = request.app.state.store
         settings: Settings = request.app.state.settings
-        db_ok = store.check_health()
-        audit_ok = store.verify_audit_chain() if db_ok else False
-        breaker = store.get_circuit_breaker_state() if db_ok else {}
-        inc_counts = store.get_incident_status_counts() if db_ok else {}
-        queue_counts = store.get_queue_counts() if db_ok else {}
-        pending_approvals = (
-            len(store.list_approvals(status="PENDING_APPROVAL", limit=200)) if db_ok else 0
-        )
+
+        def _read_overview() -> (
+            tuple[bool, bool, dict[str, Any], dict[str, int], dict[str, int], int]
+        ):
+            db_ok = store.check_health()
+            if not db_ok:
+                return False, False, {}, {}, {}, 0
+            return (
+                True,
+                store.verify_audit_chain(),
+                store.get_circuit_breaker_state(),
+                store.get_incident_status_counts(),
+                store.get_queue_counts(),
+                len(store.list_approvals(status="PENDING_APPROVAL", limit=200)),
+            )
+
+        (
+            db_ok,
+            audit_ok,
+            breaker,
+            inc_counts,
+            queue_counts,
+            pending_approvals,
+        ) = await store.run_read(_read_overview)
         return {
             "product": "OpsWeft",
             "version": __version__,
@@ -373,6 +422,11 @@ def build_router() -> APIRouter:
             raise HTTPException(
                 status_code=status.HTTP_410_GONE,
                 detail="Approval window expired",
+            )
+        if code == "breaker_open":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Global circuit breaker is open; reset breaker before approving execution",
             )
         if code == "conflict":
             raise HTTPException(

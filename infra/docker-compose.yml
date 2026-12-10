@@ -29,6 +29,10 @@ services:
       - ../ml/models:/app/ml/models:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       prometheus:
         condition: service_healthy
@@ -51,6 +55,10 @@ services:
     restart: unless-stopped
     ports:
       - "8088:8000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 15s

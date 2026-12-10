@@ -241,15 +241,20 @@ class SQLiteStore:
         conn.execute("PRAGMA foreign_keys = ON;")
         with self._write_lock:
             conn.executescript(SCHEMA_SQL)
-            # Upgrade idx_active_dedup cleanly for pre-existing DB files
-            conn.execute("DROP INDEX IF EXISTS idx_active_dedup;")
-            conn.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_active_dedup
-                ON incidents(dedup_key)
-                WHERE status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED')
-                """
-            )
+            # Upgrade idx_active_dedup cleanly only when an older schema index lacks RECOVERED
+            idx_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_active_dedup'"
+            ).fetchone()
+            idx_sql = str(idx_row["sql"]) if idx_row and idx_row["sql"] else ""
+            if "RECOVERED" not in idx_sql:
+                conn.execute("DROP INDEX IF EXISTS idx_active_dedup;")
+                conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_active_dedup
+                    ON incidents(dedup_key)
+                    WHERE status NOT IN ('RESOLVED', 'ESCALATED', 'RECOVERED')
+                    """
+                )
             now_str = _iso(_utc_now())
             conn.execute(
                 "INSERT OR IGNORE INTO system_state(key, value_json, updated_at) "
@@ -284,15 +289,21 @@ class SQLiteStore:
             try:
                 yield c
             except Exception:
-                c.execute("ROLLBACK;")
+                if c.in_transaction:
+                    c.execute("ROLLBACK;")
                 raise
             else:
-                c.execute("COMMIT;")
+                if c.in_transaction:
+                    c.execute("COMMIT;")
 
     async def run_write(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """Run a synchronous serialized write transaction safely from async handlers."""
         async with self._async_write_lock:
             return await asyncio.to_thread(fn, *args, **kwargs)
+
+    async def run_read(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Run a synchronous read query off the asyncio event loop thread."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     @staticmethod
     def _compute_audit_hash(
@@ -651,6 +662,14 @@ class SQLiteStore:
 
             c.execute(
                 """
+                UPDATE job_queue
+                SET status = ?, worker_lease_id = NULL, lease_expires_at = NULL, updated_at = ?
+                WHERE incident_id = ? AND status = ?
+                """,
+                (JobStatus.COMPLETED.value, now_iso, inc_id, JobStatus.PENDING.value),
+            )
+            c.execute(
+                """
                 UPDATE incidents
                 SET status = ?, resolved_at = ?, last_seen_at = ?
                 WHERE incident_id = ?
@@ -685,7 +704,7 @@ class SQLiteStore:
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         attempts_cap = 1 if job_type == JobType.EXECUTE else (max_attempts or self.max_attempts)
         with self.write_transaction() as c:
-            if job_type == JobType.EXECUTE:
+            if job_type in (JobType.EXECUTE, JobType.VERIFY):
                 inc_row = c.execute(
                     "SELECT status FROM incidents WHERE incident_id = ?",
                     (incident_id,),
@@ -964,7 +983,7 @@ class SQLiteStore:
             if row is None:
                 return
             old_status = str(row["status"])
-            if old_status == IncidentStatus.RESOLVED.value:
+            if old_status in (IncidentStatus.RESOLVED.value, IncidentStatus.ESCALATED.value):
                 return
             if new_status == IncidentStatus.RESOLVED:
                 c.execute(
@@ -1179,7 +1198,10 @@ class SQLiteStore:
                     ),
                 )
                 c.execute(
-                    "UPDATE incidents SET status = ? WHERE incident_id = ?",
+                    """
+                    UPDATE incidents SET status = ?
+                    WHERE incident_id = ? AND status NOT IN ('RESOLVED', 'ESCALATED')
+                    """,
                     (IncidentStatus.ESCALATED.value, incident_id),
                 )
                 self._append_audit_locked(
@@ -1192,6 +1214,30 @@ class SQLiteStore:
                     {"approval_id": approval_id},
                 )
                 return "expired", {"status": ApprovalStatus.EXPIRED.value}
+
+            if decision_choice == "approve":
+                breaker_row = c.execute(
+                    "SELECT value_json FROM system_state WHERE key = 'circuit_breaker'"
+                ).fetchone()
+                breaker_state = (
+                    dict(json.loads(str(breaker_row["value_json"])))
+                    if breaker_row is not None
+                    else {"open": False}
+                )
+                if breaker_state.get("open"):
+                    self._append_audit_locked(
+                        c,
+                        incident_id,
+                        "APPROVAL_BLOCKED_CIRCUIT_BREAKER",
+                        principal,
+                        current_status,
+                        current_status,
+                        {"approval_id": approval_id, "client_ip": client_ip},
+                    )
+                    return "breaker_open", {
+                        "status": current_status,
+                        "circuit_breaker_open": True,
+                    }
 
             target_status = (
                 ApprovalStatus.APPROVED.value
