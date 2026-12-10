@@ -81,6 +81,41 @@ run "default_hardened_eks_plan_invariants" {
     condition     = !contains(tolist(aws_security_group.eks_control_plane.ingress)[0].cidr_blocks, "0.0.0.0/0")
     error_message = "Control-plane security group must never permit 0.0.0.0/0 ingress."
   }
+
+  assert {
+    condition     = aws_db_instance.postgres.multi_az == true
+    error_message = "Production PostgreSQL must enable Multi-AZ standby replication and failover."
+  }
+
+  assert {
+    condition     = aws_db_instance.postgres.publicly_accessible == false
+    error_message = "Managed RDS PostgreSQL must never be publicly accessible."
+  }
+
+  assert {
+    condition     = aws_db_instance.postgres.storage_encrypted == true && aws_db_instance.postgres.deletion_protection == true
+    error_message = "Managed RDS PostgreSQL must enforce KMS storage encryption and deletion protection."
+  }
+
+  assert {
+    condition     = aws_db_instance.postgres.backup_retention_period >= 7
+    error_message = "Managed RDS PostgreSQL must retain automated backups for at least 7 days."
+  }
+
+  assert {
+    condition     = aws_db_instance.postgres.manage_master_user_password == true
+    error_message = "RDS credentials must be managed via AWS Secrets Manager KMS rather than static Terraform variables."
+  }
+
+  assert {
+    condition     = one([for p in aws_db_parameter_group.postgres16.parameter : p.value if p.name == "rds.force_ssl"]) == "1"
+    error_message = "Managed RDS PostgreSQL must enforce TLS in transit (rds.force_ssl = 1)."
+  }
+
+  assert {
+    condition     = !contains(tolist(aws_security_group.postgres.ingress)[0].cidr_blocks, "0.0.0.0/0")
+    error_message = "RDS security group must never allow 0.0.0.0/0 ingress."
+  }
 }
 
 run "reject_wildcard_public_eks_cidr" {

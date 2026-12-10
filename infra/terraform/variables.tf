@@ -71,3 +71,50 @@ variable "cluster_log_retention_days" {
   description = "CloudWatch log retention in days for EKS control-plane audit logs."
   default     = 30
 }
+
+variable "rds_engine_version" {
+  type        = string
+  description = "Managed RDS PostgreSQL engine version."
+  default     = "16.6"
+}
+
+variable "rds_instance_class" {
+  type        = string
+  description = "RDS instance size for OpsWeft durable metadata & job queues."
+  default     = "db.t4g.small"
+}
+
+variable "rds_allocated_storage_gb" {
+  type        = number
+  description = "Initial encrypted gp3 storage allocation in GiB."
+  default     = 20
+}
+
+variable "rds_max_allocated_storage_gb" {
+  type        = number
+  description = "Storage autoscaling ceiling in GiB."
+  default     = 100
+}
+
+variable "rds_multi_az" {
+  type        = bool
+  description = "Enable synchronous Multi-AZ standby replication and automatic failover for production PostgreSQL."
+  default     = true
+}
+
+variable "rds_backup_retention_days" {
+  type        = number
+  description = "Automated RDS snapshot & PITR retention window in days."
+  default     = 7
+
+  validation {
+    condition     = var.rds_backup_retention_days >= 7
+    error_message = "Production RDS backup retention must be at least 7 days."
+  }
+}
+
+variable "rds_deletion_protection" {
+  type        = bool
+  description = "Protect the production RDS PostgreSQL database against accidental deletion."
+  default     = true
+}

@@ -54,7 +54,7 @@
 - **Impact:** Incident investigations or verifications delayed behind queue backlog or slow upstream Ollama inference.
 - **Triage & Mitigation:**
   1. Check Prometheus metric `incident_job_queue_depth` by `status` and `incident_worker_heartbeat_timestamp_seconds`.
-  2. Check `incident_dependency_up{dependency="ollama"}` and `incident_dependency_latency_seconds` — on CPU hosts Ollama inference (`mistral:7b`) can occupy workers; confirm `OLLAMA_TIMEOUT_SECONDS` is appropriately bounded (`<= 60s` or scaled replicas in PostgreSQL HA mode).
+  2. Check `incident_dependency_up{dependency="ollama"}` and `incident_dependency_latency_seconds` — on CPU hosts Ollama inference (`mistral:7b`) can occupy workers; confirm `OLLAMA_TIMEOUT_SECONDS` is appropriately bounded (`<= 60s` or scaled API/worker replicas backed by external Multi-AZ PostgreSQL).
   3. Scale Deployment replicas (`kubectl -n incident-platform scale deployment/opsweft-incident-platform --replicas=3`) when using PostgreSQL (`FOR UPDATE SKIP LOCKED` distributes queue items lock-free).
 
 ### Dead-Letter Queue
@@ -83,7 +83,7 @@ All administrative actions are logged in `audit_events` with the server-resolved
 curl -sS -X POST https://<opsweft-host>/api/v1/system/tokens/revoke \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"token": "<COMPROMISED_RAW_OR_TOKEN_ID>", "reason": "Suspected operator workstation compromise"}'
+  -d '{"raw_token": "<COMPROMISED_RAW_TOKEN>", "reason": "Suspected operator workstation compromise"}'
 
 # Trigger immediate retention pruning (removes completed/dead-letter jobs, revoked expired tokens, resolved non-audit telemetry past retention window)
 curl -sS -X POST https://<opsweft-host>/api/v1/system/retention/prune \

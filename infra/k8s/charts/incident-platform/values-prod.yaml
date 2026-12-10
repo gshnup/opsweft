@@ -1,9 +1,13 @@
 # Production Kubernetes / Amazon EKS deployment profile for OpsWeft.
+# Database Topology: External Managed Multi-AZ PostgreSQL (e.g., AWS RDS via `infra/terraform/rds.tf`
+# with synchronous standby replication, automatic failover, and enforced TLS). The embedded chart
+# `postgresql` StatefulSet MUST remain disabled in production (it is single-instance non-HA).
 # Prerequisites:
 #   1. Replace placeholder image repository/tag with a digest-pinned release image.
 #   2. Provision external Kubernetes Secret `incident-platform-secrets` containing:
 #      WEBHOOK_AUTH_TOKEN (sha256$...), OPERATOR_TOKENS_JSON (pbkdf2_sha256$... with RBAC roles),
-#      DATABASE_URL (postgresql://... with ?sslmode=require), SLACK_WEBHOOK_URL (optional).
+#      DATABASE_URL (postgresql://opsweft:<password>@<rds-endpoint>:5432/opsweft?sslmode=verify-full),
+#      and optional SLACK_WEBHOOK_URL (only when authorized).
 #   3. Provision TLS certificate Secret referenced by `ingress.tls[0].secretName`.
 
 replicaCount: 2

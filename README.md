@@ -97,10 +97,10 @@ See [docs/architecture/feature-status-matrix.md](docs/architecture/feature-statu
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Consolidated system architecture, state machine & symbol traceability
 - [docs/architecture/PRODUCTION_READINESS_GAP_ASSESSMENT.md](docs/architecture/PRODUCTION_READINESS_GAP_ASSESSMENT.md) — Production capability matrix & ADRs ([ADR-010..013](docs/architecture/adr/))
 - [docs/architecture/THREAT_MODEL.md](docs/architecture/THREAT_MODEL.md) · [SECURITY.md](SECURITY.md) · [docs/architecture/security-and-safety.md](docs/architecture/security-and-safety.md) — RBAC, hashed tokens, proxy/TLS controls, threat model & safety policy
-- [docs/guides/PRODUCTION_DEPLOYMENT.md](docs/guides/PRODUCTION_DEPLOYMENT.md) — Production PostgreSQL HA deployment, secrets contract, Helm `values-prod.yaml` & upgrade/rollback steps
+- [docs/guides/PRODUCTION_DEPLOYMENT.md](docs/guides/PRODUCTION_DEPLOYMENT.md) — External Multi-AZ RDS PostgreSQL architecture, secrets contract, Helm `values-prod.yaml` & upgrade/rollback steps
 - [docs/operations/OPERATIONS_RUNBOOK.md](docs/operations/OPERATIONS_RUNBOOK.md) · [docs/operations/runbook.md](docs/operations/runbook.md) — SLOs, alert playbooks, token revocation & Day-2 operational commands
 - [docs/operations/BACKUP_RESTORE.md](docs/operations/BACKUP_RESTORE.md) · [docs/guides/backup-and-recovery.md](docs/guides/backup-and-recovery.md) — Verified PostgreSQL & SQLite online backup/restore procedures
-- [docs/audit/PRODUCTION_READINESS_REPORT.md](docs/audit/PRODUCTION_READINESS_REPORT.md) — Production readiness evidence, scan results, `kind` HA verification & known gates
+- [docs/audit/PRODUCTION_READINESS_REPORT.md](docs/audit/PRODUCTION_READINESS_REPORT.md) — Production readiness evidence, scan results, local `kind` verification & gated prerequisites
 - [docs/architecture/feature-status-matrix.md](docs/architecture/feature-status-matrix.md) — Honest feature classification matrix
 - [docs/development/developer-guide.md](docs/development/developer-guide.md) — Contributor onboarding, profile additions & CI gates
 - [docs/learning/LEARNING_PATH.md](docs/learning/LEARNING_PATH.md) — CS-to-DevOps study guide, labs & SRE interview concepts

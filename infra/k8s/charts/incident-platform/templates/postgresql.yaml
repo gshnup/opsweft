@@ -1,4 +1,6 @@
 {{- if .Values.postgresql.enabled }}
+# NON-HA LOCAL/TEST SINGLE-INSTANCE POSTGRESQL ONLY (`replicas: 1`).
+# Do NOT enable in production (`values-prod.yaml` uses external managed Multi-AZ PostgreSQL).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

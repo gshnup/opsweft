@@ -6,6 +6,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,12 @@ from typing import Any
 from pydantic import SecretStr
 
 from incident_platform.config import Settings, get_settings
-from incident_platform.storage.base import IncidentStore, to_iso, utc_now
+from incident_platform.storage.base import (
+    IncidentStore,
+    compute_audit_hash,
+    to_iso,
+    utc_now,
+)
 from incident_platform.storage.factory import create_store
 from incident_platform.storage.migrations import MIGRATIONS, apply_postgres_migrations
 from incident_platform.storage.postgres import PostgresStore
@@ -108,50 +114,110 @@ def create_sqlite_backup(
     )
 
 
+def _resolve_expected_digest(backup_path: Path, expected_sha256: str | None) -> str | None:
+    manifest_path = backup_path.with_suffix(backup_path.suffix + ".manifest.json")
+    if expected_sha256 is not None:
+        clean = expected_sha256.strip().lower()
+        if not clean:
+            raise ValueError("Expected SHA-256 checksum must not be empty")
+        return clean
+    if manifest_path.exists():
+        digest = (
+            str(json.loads(manifest_path.read_text(encoding="utf-8")).get("sha256", ""))
+            .strip()
+            .lower()
+        )
+        if not digest:
+            raise ValueError(f"Backup manifest missing valid sha256 checksum: {manifest_path}")
+        return digest
+    return None
+
+
+def _verify_snapshot_audit_chain(tables: dict[str, list[dict[str, Any]]]) -> bool:
+    anchor_val = "0" * 64
+    for row in tables.get("system_state", []):
+        if row.get("key") == "audit_chain_anchor":
+            anchor_val = str(json.loads(str(row.get("value_json", "{}"))).get("hash", "0" * 64))
+            break
+    expected_prev = anchor_val
+    audit_rows = sorted(tables.get("audit_events", []), key=lambda r: int(r.get("id", 0)))
+    for row in audit_rows:
+        if str(row.get("prev_event_hash")) != expected_prev:
+            return False
+        details = json.loads(str(row.get("details_json", "{}")))
+        computed = compute_audit_hash(
+            row.get("incident_id"),
+            str(row.get("event_type", "")),
+            str(row.get("actor", "")),
+            row.get("from_state"),
+            row.get("to_state"),
+            details,
+            str(row.get("created_at", "")),
+            expected_prev,
+        )
+        if computed != str(row.get("event_hash")):
+            return False
+        expected_prev = str(row.get("event_hash"))
+    return True
+
+
 def restore_sqlite_backup(
     backup_path: Path,
     target_db_path: Path,
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Verify SHA-256, restore SQLite backup atomically, and verify audit chain on target."""
+    """Verify SHA-256 and audit chain on staging copy before atomically replacing target DB."""
     if not backup_path.exists():
         raise FileNotFoundError(f"SQLite backup file not found: {backup_path}")
-    manifest_path = backup_path.with_suffix(backup_path.suffix + ".manifest.json")
-    if expected_sha256 is None and manifest_path.exists():
-        expected_sha256 = str(
-            json.loads(manifest_path.read_text(encoding="utf-8")).get("sha256", "")
-        )
+    resolved_sha = _resolve_expected_digest(backup_path, expected_sha256)
     actual_sha = _sha256_file(backup_path)
-    if expected_sha256 and actual_sha != expected_sha256:
-        raise ValueError(f"Backup SHA-256 mismatch: expected={expected_sha256} actual={actual_sha}")
+    if resolved_sha and actual_sha != resolved_sha:
+        raise ValueError(f"Backup SHA-256 mismatch: expected={resolved_sha} actual={actual_sha}")
 
     import sqlite3
 
     target_db_path.parent.mkdir(parents=True, exist_ok=True)
-    # Remove stale sidecar WAL/SHM before clean restore
-    for suffix in ("-wal", "-shm"):
-        sidecar = Path(f"{target_db_path}{suffix}")
-        if sidecar.exists():
-            sidecar.unlink()
+    staging_path = target_db_path.with_name(f"{target_db_path.name}.restoring")
+    for p in (staging_path, Path(f"{staging_path}-wal"), Path(f"{staging_path}-shm")):
+        if p.exists():
+            p.unlink()
 
-    src_conn = sqlite3.connect(str(backup_path), timeout=5.0)
-    dest_conn = sqlite3.connect(str(target_db_path), timeout=5.0)
     try:
-        src_conn.backup(dest_conn)
-    finally:
-        dest_conn.close()
-        src_conn.close()
+        src_conn = sqlite3.connect(str(backup_path), timeout=5.0)
+        dest_conn = sqlite3.connect(str(staging_path), timeout=5.0)
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+            src_conn.close()
 
-    restored = SQLiteStore(target_db_path)
-    restored.initialize()
-    try:
-        ok = restored.check_health()
-        chain_ok = restored.verify_audit_chain()
-        counts = restored.get_incident_status_counts()
-    finally:
-        restored.close()
-    if not ok or not chain_ok:
-        raise RuntimeError("Restored SQLite database failed health or audit-chain verification")
+        restored = SQLiteStore(staging_path)
+        restored.initialize()
+        try:
+            ok = restored.check_health()
+            chain_ok = restored.verify_audit_chain()
+            counts = restored.get_incident_status_counts()
+        finally:
+            restored.close()
+        if not ok or not chain_ok:
+            raise RuntimeError("Restored SQLite backup failed health or audit-chain verification")
+
+        # Clean staging & target WAL/SHM sidecars before atomic replacement
+        for sidecar in (
+            Path(f"{staging_path}-wal"),
+            Path(f"{staging_path}-shm"),
+            Path(f"{target_db_path}-wal"),
+            Path(f"{target_db_path}-shm"),
+        ):
+            if sidecar.exists():
+                sidecar.unlink()
+        os.replace(staging_path, target_db_path)
+    except Exception:
+        for p in (staging_path, Path(f"{staging_path}-wal"), Path(f"{staging_path}-shm")):
+            if p.exists():
+                p.unlink()
+        raise
+
     return {
         "healthy": ok,
         "audit_chain_valid": chain_ok,
@@ -235,21 +301,19 @@ def restore_postgres_backup(
     target_dsn: str,
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Verify SHA-256, restore PostgreSQL snapshot, and verify audit hash chain."""
+    """Verify SHA-256 and audit chain BEFORE truncating/restoring PostgreSQL snapshot."""
     if not backup_path.exists():
         raise FileNotFoundError(f"PostgreSQL backup file not found: {backup_path}")
-    manifest_path = backup_path.with_suffix(backup_path.suffix + ".manifest.json")
-    if expected_sha256 is None and manifest_path.exists():
-        expected_sha256 = str(
-            json.loads(manifest_path.read_text(encoding="utf-8")).get("sha256", "")
-        )
+    resolved_sha = _resolve_expected_digest(backup_path, expected_sha256)
     actual_sha = _sha256_file(backup_path)
-    if expected_sha256 and actual_sha != expected_sha256:
-        raise ValueError(f"Backup SHA-256 mismatch: expected={expected_sha256} actual={actual_sha}")
+    if resolved_sha and actual_sha != resolved_sha:
+        raise ValueError(f"Backup SHA-256 mismatch: expected={resolved_sha} actual={actual_sha}")
 
     with gzip.open(backup_path, "rb") as gz:
         snapshot = json.loads(gz.read().decode("utf-8"))
     tables: dict[str, list[dict[str, Any]]] = snapshot.get("tables", {})
+    if not _verify_snapshot_audit_chain(tables):
+        raise ValueError("Backup snapshot failed pre-restore SHA-256 audit hash-chain validation")
 
     import psycopg
     from psycopg import sql as pg_sql

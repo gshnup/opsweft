@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from incident_platform import __version__
 from incident_platform.config import Settings, get_settings
@@ -106,6 +107,22 @@ def create_app(
     app.state.custom_processor = None
     app.state.notifier = None
     app.include_router(build_router())
+
+    @app.exception_handler(Exception)
+    async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        log_event(
+            app_logger,
+            "error",
+            "Unhandled server exception",
+            path=str(request.url.path),
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error"},
+        )
+
     return app
 
 

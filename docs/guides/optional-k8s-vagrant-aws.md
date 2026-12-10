@@ -41,8 +41,9 @@ Requires Windows `vagrant` (`.msi` requiring Admin installation) and `virtualbox
 
 Requires `terraform >= 1.7` and explicit AWS credentials (paid cloud resources apply if provisioned; **never** apply without budget approval).
 
-- `main.tf`, `variables.tf`, & `outputs.tf` harden the baseline network/cluster posture (`hashicorp/aws ~> 5.75`):
-  - **Private Worker Networking:** Worker nodes reside strictly inside private subnets (`map_public_ip_on_launch = false`) behind a single NAT Gateway (`aws_nat_gateway.single`) with VPC Flow Logs (`aws_flow_log.main`) exported to a KMS-encrypted CloudWatch Log Group.
+- `main.tf`, `rds.tf`, `variables.tf`, & `outputs.tf` harden the baseline network/cluster/database posture (`hashicorp/aws ~> 5.75`):
+  - **Private Worker Networking & Multi-AZ Database Subnets:** EKS worker nodes and the managed RDS PostgreSQL instance (`aws_db_subnet_group.postgres`) reside strictly inside 2-AZ private subnets (`map_public_ip_on_launch = false`) behind a NAT Gateway (`aws_nat_gateway.single`) with VPC Flow Logs (`aws_flow_log.main`) exported to a KMS-encrypted CloudWatch Log Group.
+  - **Managed Multi-AZ RDS PostgreSQL (`rds.tf`):** Provisioned with `multi_az = true` (synchronous standby replication and automatic failover), `publicly_accessible = false`, KMS storage/Performance Insights encryption, AWS Secrets Manager KMS credential management (`manage_master_user_password = true`), `rds.force_ssl = 1` TLS enforcement, IAM database auth, 7-day automated backups, deletion protection, and security group ingress limited to private worker subnet CIDRs on TCP `5432`.
   - **Security Groups & API Endpoint:** `aws_security_group.eks_control_plane` restricts HTTPS (`443`) to `var.vpc_cidr`; `enable_public_eks_endpoint` defaults to `false`, and variable validation prohibits `0.0.0.0/0` in `allowed_eks_cidr_blocks`.
   - **Encryption & Audit Logging:** Kubernetes Secrets use KMS envelope encryption (`aws_kms_key.eks_secrets`) with key rotation enabled; EKS enables all control-plane log streams (`api`, `audit`, `authenticator`, `controllerManager`, `scheduler`) with 30-day KMS-encrypted retention.
 - **Offline Mock-Provider Validation (`tests/eks_hardening.tftest.hcl`):**

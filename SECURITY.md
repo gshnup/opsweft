@@ -10,9 +10,9 @@
 - **Hashed Token Storage:** Both `WEBHOOK_AUTH_TOKEN` and entries in `OPERATOR_TOKENS_JSON` accept plaintext tokens (local dev convenience only), `sha256$<hex>` digests, or salted `pbkdf2_sha256$<iterations>$<salt>$<digest>` hashes verified with constant-time `hmac.compare_digest` / `hashlib.pbkdf2_hmac`. Never commit raw tokens in manifests.
 - **Role-Based Access Control (`viewer` < `operator` < `admin`):**
   - `POST /api/v1/alerts/webhook`: Authenticated solely via `WEBHOOK_AUTH_TOKEN` (`alerts:ingest` scope). Fails closed in non-test environments if missing or placeholder.
-  - `GET /console` APIs, `/api/v1/incidents*`, `/api/v1/approvals` (list), `/api/v1/system/{overview,audit-verify}`: Require `viewer`, `operator`, or `admin`.
+  - `GET /console` APIs, `/api/v1/incidents*`, `/api/v1/approvals` (list), `/api/v1/system/{overview,audit-verify,tokens/revoked}`: Require `viewer`, `operator`, or `admin` (exposing non-secret `token_id`/audit metadata only).
   - `POST /api/v1/approvals/{id}/decision`, `POST /api/v1/system/circuit-breaker/reset`: Require `operator` or `admin`. Client-supplied usernames are ignored; identity derives strictly from authenticated principal.
-  - `POST /api/v1/system/tokens/revoke`, `GET /api/v1/system/tokens/revoked`, `POST /api/v1/system/retention/prune`, `POST /api/v1/system/backup`: Require `admin`.
+  - `POST /api/v1/system/tokens/revoke`, `GET /api/v1/system/tokens/active`, `POST /api/v1/system/retention/prune`, `POST /api/v1/system/backup`: Require `admin`.
 - **Expiry & Revocation:** Operator/admin records support ISO-8601 UTC `expires_at` bounds and DB-persisted revocation (`revoked_tokens` table, checked on every request).
 - **Operator Console Security:** Strictly CSP-protected (`default-src 'self'; script-src 'self'`), DOM-escaped (`textContent` / safe helpers, zero `innerHTML`), and stores operator tokens in memory only (`sessionStorage`/`localStorage` never written).
 

@@ -15,6 +15,7 @@ from incident_platform.collectors.prometheus import PrometheusClient
 from incident_platform.config import Settings
 from incident_platform.diagnosis.llm import MockInvestigator
 from incident_platform.main import create_app
+from incident_platform.observability.logging import redact_secrets
 from incident_platform.reporting.slack import SlackNotifier
 from incident_platform.schemas import (
     ActionType,
@@ -26,7 +27,12 @@ from incident_platform.schemas import (
     NormalizedAlert,
     RemediationDecision,
 )
-from incident_platform.security import hash_token_pbkdf2, hash_token_sha256
+from incident_platform.security import (
+    hash_token_pbkdf2,
+    hash_token_sha256,
+    parse_trusted_networks,
+    resolve_client_ip_and_proto,
+)
 from incident_platform.storage.backup import create_sqlite_backup, restore_sqlite_backup
 from incident_platform.storage.migrations import (
     get_sqlite_applied_migrations,
@@ -527,3 +533,60 @@ async def test_crashed_execute_worker_release_and_unhealthy_service_escalation(
         assert store.verify_audit_chain() is True
     finally:
         store.close()
+
+
+def test_secret_redaction_covers_postgres_dsn_hashes_and_xff_malformed_stop() -> None:
+    dsn = (
+        "postgresql://opsweft_admin:VerySecretRdsPass123!@rds.internal:5432/opsweft?sslmode=require"
+    )
+    h_sha = hash_token_sha256("raw-wh-secret")
+    h_pbkdf = hash_token_pbkdf2("raw-op-secret")
+    redacted = redact_secrets(f"connect failed {dsn} auth={h_sha} spec={h_pbkdf}")
+    assert "VerySecretRdsPass123!" not in redacted
+    assert "postgresql://opsweft_admin:[REDACTED]@rds.internal:5432" in redacted
+    assert h_sha not in redacted
+    assert h_pbkdf not in redacted
+    assert "[REDACTED_TOKEN_HASH]" in redacted
+
+    trusted = parse_trusted_networks("10.0.0.0/8")
+    ip, proto = resolve_client_ip_and_proto(
+        "10.0.0.9", "198.51.100.9, bad_token_hop", "https", trusted
+    )
+    assert ip == "10.0.0.9"
+    assert proto == "https"
+
+
+def test_sqlite_tampered_restore_preserves_existing_database(tmp_path: Path) -> None:
+    import sqlite3
+
+    live_db = tmp_path / "live.db"
+    live_store = SQLiteStore(live_db)
+    live_store.initialize()
+    inc_live, _, _ = live_store.ingest_firing_alert(_alert("LiveKeep", "web-1"), 300)
+    live_store.close()
+
+    # Build a corrupted snapshot whose audit chain is invalid
+    bad_bak = tmp_path / "bad_audit.db"
+    bad_store = SQLiteStore(bad_bak)
+    bad_store.initialize()
+    bad_store.ingest_firing_alert(_alert("BadCopy", "web-2"), 300)
+    bad_store.close()
+    raw_conn = sqlite3.connect(str(bad_bak))
+    raw_conn.execute("UPDATE audit_events SET event_hash = 'deadbeef'")
+    raw_conn.commit()
+    raw_conn.close()
+
+    with pytest.raises(RuntimeError, match="audit-chain"):
+        restore_sqlite_backup(bad_bak, live_db)
+
+    with pytest.raises(ValueError, match="SHA-256"):
+        restore_sqlite_backup(bad_bak, live_db, expected_sha256="")
+
+    # Live database remained completely intact after failed restore
+    verify_live = SQLiteStore(live_db)
+    verify_live.initialize()
+    try:
+        assert verify_live.get_incident_detail(inc_live) is not None
+        assert verify_live.verify_audit_chain() is True
+    finally:
+        verify_live.close()

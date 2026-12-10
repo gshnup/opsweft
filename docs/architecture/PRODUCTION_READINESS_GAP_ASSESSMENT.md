@@ -12,7 +12,7 @@ At mission start (`2026-12-10`), `HEAD` was verified at `747f0bf` (`fix(audit): 
 - Global circuit breaker blocks pre-existing pending approvals (`HTTP 409`) and queued `_handle_execute` calls (`ESCALATED`).
 - Terminal `RESOLVED`/`ESCALATED` invariants guard delayed workers and lazy expiry updates.
 - Console JS reads exact `metrics_json`/`logs_json`/`peak_error_rate`/`error_log_count` columns and enforces strict CSP (`frame-ancestors 'none'`, `Referrer-Policy: no-referrer`).
-- Container images run as non-root UID `10001` with `0` fixable Trivy CVEs; K8s templates enforce `readOnlyRootFilesystem: true`.
+- Container images run as non-root UID `10001` with `0` HIGH/CRITICAL fixable Trivy CVEs; K8s templates enforce `readOnlyRootFilesystem: true`.
 - However, a portfolio-approved system still lacks critical multi-replica persistence, RBAC identity separation, token lifecycle controls, backed-up restore drills, platform-level alerting/SLOs, real `kind` verification, and CI supply-chain gates required for **production-grade deployability**.
 
 ---

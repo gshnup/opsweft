@@ -103,6 +103,41 @@ def test_postgres_migrations_rollback_and_backup_restore(tmp_path: Path) -> None
         assert restored_detail["incident"]["alertname"] == "PgAlert_BackupTest"
         assert store.verify_audit_chain() is True
 
+        # Tampered snapshot audit hash-chain fails pre-TRUNCATE and preserves live data
+        import gzip
+        import json as _json
+
+        live_id, live_outcome, _ = store.ingest_firing_alert(
+            _mk_alert("LivePreserve", instance="web-preserve"), 300
+        )
+        assert live_outcome == "accepted"
+        with gzip.open(backup_file, "rb") as gz:
+            snap = _json.loads(gz.read().decode("utf-8"))
+        snap["tables"]["audit_events"][0]["event_hash"] = "0" * 64
+        tampered_gz = tmp_path / "pg_tampered_chain.json.gz"
+        with gzip.open(tampered_gz, "wb") as gz:
+            gz.write(_json.dumps(snap).encode("utf-8"))
+        with pytest.raises(ValueError, match="audit hash-chain"):
+            restore_postgres_backup(tampered_gz, TEST_PG_DSN)
+        preserved = store.get_incident_detail(live_id)
+        assert preserved is not None
+        assert preserved["incident"]["alertname"] == "PgAlert_LivePreserve"
+        assert store.verify_audit_chain() is True
+
+        # Verify ConnectionPool health check & TLS DSN handling (?sslmode=disable for local Docker)
+        tls_dsn = (
+            f"{TEST_PG_DSN}&sslmode=disable"
+            if "?" in TEST_PG_DSN
+            else f"{TEST_PG_DSN}?sslmode=disable"
+        )
+        tls_store = PostgresStore(tls_dsn)
+        tls_store.initialize()
+        try:
+            assert tls_store.check_health() is True
+            assert tls_store.pool.check is not None
+        finally:
+            tls_store.close()
+
         # Test migration 002 rollback and idempotent re-application
         with store.pool.connection() as conn, conn.transaction():
             rolled = rollback_postgres_migration(conn, "001")

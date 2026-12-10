@@ -138,7 +138,8 @@ def resolve_client_ip_and_proto(
                 try:
                     addr = ipaddress.ip_address(hop)
                 except ValueError:
-                    continue
+                    # Stop traversal on malformed token rather than trusting earlier spoofed hops.
+                    break
                 if not any(addr in net for net in trusted_networks):
                     effective_ip = str(addr)
                     break

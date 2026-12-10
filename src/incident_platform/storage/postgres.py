@@ -65,6 +65,9 @@ class PostgresStore:
                 min_size=self.min_size,
                 max_size=self.max_size,
                 timeout=float(self.connect_timeout),
+                check=ConnectionPool.check_connection,
+                reconnect_timeout=300.0,
+                max_lifetime=1800.0,
                 kwargs={"autocommit": True, "row_factory": dict_row},
                 open=True,
             )
@@ -1623,6 +1626,7 @@ class PostgresStore:
 
     def verify_audit_chain(self) -> bool:
         with self.pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             cur.execute("SELECT value_json FROM system_state WHERE key = 'audit_chain_anchor'")
             anchor_row = cur.fetchone()
             cur.execute(

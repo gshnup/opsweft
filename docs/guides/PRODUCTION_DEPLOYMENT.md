@@ -2,19 +2,22 @@
 
 This document defines the production deployment architecture, configuration contract, secret management, Kubernetes Helm deployment profile, and upgrade steps for **OpsWeft** (`incident_platform`).
 
-> **Scope Distinction:** Local development and single-node Docker Compose demos use SQLite WAL (`infra/docker-compose.yml`). Production multi-replica Kubernetes deployments use PostgreSQL (`STORAGE_BACKEND=postgres`) and the hardened Helm profile (`infra/k8s/charts/incident-platform/values-prod.yaml`).
+> **Scope Distinction:** Local development and single-node Docker Compose demos use SQLite WAL (`infra/docker-compose.yml`). Multi-replica Kubernetes deployments use PostgreSQL (`STORAGE_BACKEND=postgres`). **Genuine database high availability requires an external managed Multi-AZ PostgreSQL service** (e.g., Amazon RDS PostgreSQL Multi-AZ defined in `infra/terraform/rds.tf` with synchronous standby replication and automatic failover); the optional single-instance chart `postgresql-0` StatefulSet (`replicas: 1`) provides PersistentVolume durability across pod restarts for local `kind` validation only, **not** database replication or automatic failover.
 
 ---
 
 ## 1. Prerequisites & Infrastructure Topology
 
-| Component | Local Demo (`Compose`) | Production Profile (`Kubernetes / EKS`) |
+| Component | Local Demo (`Compose` / `kind` Test) | Production Architecture (`Kubernetes / EKS`) |
 |---|---|---|
-| **Persistence** | SQLite WAL on bind/PV volume (`replicaCount: 1`, `Recreate`) | PostgreSQL 16+ (RDS or hardened StatefulSet) with `FOR UPDATE SKIP LOCKED` (`replicaCount >= 2`, `RollingUpdate`) |
+| **Database Tier** | SQLite WAL (`Compose`) or single-instance `postgresql-0` StatefulSet (`kind` non-HA testing only) | **External Managed Multi-AZ PostgreSQL 16** (AWS RDS `multi_az = true` in `infra/terraform/rds.tf`, `rds.force_ssl = 1`, synchronous standby + auto-failover, KMS encrypted, private multi-AZ subnets) |
+| **Application Tier** | Single replica (SQLite) or 2 stateless API pods (`kind` test) | `replicaCount >= 2` stateless API/worker Pods (`RollingUpdate`, `PodDisruptionBudget`), lock-free `FOR UPDATE SKIP LOCKED` queue |
 | **Ingress / TLS** | Plain HTTP localhost (`127.0.0.1:8000`) | Ingress controller (TLS 1.2+/1.3 termination, `ENABLE_HSTS=true`, `TRUSTED_PROXIES`) |
-| **Secrets** | `.env` / `.secrets/` (gitignored) | External Kubernetes Secret (`incident-platform-secrets`) encrypted via KMS envelope encryption |
+| **Secrets** | `.env` / `.secrets/` (gitignored) | External Kubernetes Secret (`incident-platform-secrets`) + AWS Secrets Manager RDS secret encrypted via KMS |
 | **Telemetry** | Compose Prometheus, Loki, Alloy, Blackbox, Grafana | Cluster `kube-prometheus-stack` + Loki + Grafana Alloy |
 | **Remediation** | `DRY_RUN=true` default | `DRY_RUN=true` until target inventory, SSH key secret, and least-privilege `sudoers` are verified |
+
+**Pool, TLS & Failure Behavior:** `PostgresStore` opens a `psycopg_pool.ConnectionPool` (`POSTGRES_POOL_MIN_SIZE=2`, `POSTGRES_POOL_MAX_SIZE=10` default, pre-checkout `check_connection`, `reconnect_timeout=300s`, `max_lifetime=1800s`). In production, configure `DATABASE_URL` with `?sslmode=verify-full` (or `?sslmode=require`) matching RDS `rds.force_ssl=1`. Local verification confirmed `/readyz` fails closed with HTTP `503` (`"db_ok": false`) during single-instance PostgreSQL restarts and recovers automatically (`"db_ok": true`) on PersistentVolume restart. **Managed AWS RDS Multi-AZ standby replication and automatic failover are defined in `infra/terraform/rds.tf` and validated via `terraform test` (`mock_provider "aws"`) + Trivy only — live AWS failover remains untested until an owner-authorized cloud deployment occurs.**
 
 See architectural decisions in:
 - [ADR-010: PostgreSQL Production Persistence](../architecture/adr/ADR-010-postgresql-production-backend.md)
@@ -89,8 +92,8 @@ python -m incident_platform.storage.migrations migrate --backend postgres --data
 
 ## 5. Kubernetes Helm Production Deployment
 
-1. **Provision Cluster & Network Boundary (Optional AWS EKS Blueprint):**
-   Inspect `infra/terraform/` (`backend.tf.example`, `terraform.tfvars.example`, `main.tf`). Ensure KMS secret envelope encryption, private worker subnets, VPC Flow Logs, and restricted Kubernetes API CIDR allowlists are applied via Terraform (`terraform apply` requires explicit owner authorization).
+1. **Provision Cluster, Private Subnets & Managed Multi-AZ PostgreSQL (Optional AWS EKS Blueprint):**
+   Inspect `infra/terraform/` (`main.tf`, `rds.tf`, `variables.tf`, `outputs.tf`, `backend.tf.example`). Ensure EKS KMS secret envelope encryption, private multi-AZ subnets, VPC Flow Logs, restricted Kubernetes API CIDRs, and **Multi-AZ RDS PostgreSQL (`multi_az = true`, `rds.force_ssl = 1`, KMS storage + Secrets Manager password, 7-day PITR)** are reviewed before explicit owner authorization of `terraform apply`.
 
 2. **Create External Kubernetes Secrets (`incident-platform-secrets` & `opsweft-tls`):**
    ```bash
@@ -98,7 +101,7 @@ python -m incident_platform.storage.migrations migrate --backend postgres --data
    kubectl -n incident-platform create secret generic incident-platform-secrets \
      --from-literal=WEBHOOK_AUTH_TOKEN="sha256$<webhook_hash>" \
      --from-literal=OPERATOR_TOKENS_JSON="$(cat operator_tokens_hashed.json)" \
-     --from-literal=DATABASE_URL="postgresql://opsweft:<password>@<rds-endpoint>:5432/opsweft?sslmode=require" \
+     --from-literal=DATABASE_URL="postgresql://opsweft_admin:<password>@<rds-endpoint>:5432/opsweft?sslmode=verify-full" \
      --from-literal=SLACK_WEBHOOK_URL=""
    ```
 

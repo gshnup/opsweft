@@ -35,6 +35,17 @@ _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         re.compile(r"((?:token|secret|password|api_key)\s*[:=]\s*)[^\s,;'\"]+", re.IGNORECASE),
         r"\1[REDACTED]",
     ),
+    (
+        re.compile(r"(postgres(?:ql)?://[^:\s/@]+:)[^@\s/]+(@)", re.IGNORECASE),
+        r"\1[REDACTED]\2",
+    ),
+    (
+        re.compile(
+            r"\b(?:sha256\$[0-9a-f]{16,}|pbkdf2_sha256\$\d+\$[A-Za-z0-9+/=._-]+\$[0-9a-f]{16,})\b",
+            re.IGNORECASE,
+        ),
+        "[REDACTED_TOKEN_HASH]",
+    ),
 ]
 
 
